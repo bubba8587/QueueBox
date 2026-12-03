@@ -564,7 +564,7 @@ export function createSide(ctx, root) {
     finishBtn.addEventListener('click', () => setFinishing([id], !ctx.live.agents[id]?.finishing));
     const acts = h('div', { class: 'win-acts' }, reportBtn, finishBtn);
     const details = h('div', { class: 'win-details', hidden: true }, acts, feed, form);
-    const el = h('section', { class: 'win', 'data-drop': `agent:${id}`, 'data-win': id }, h('div', { class: 'win-head' }, disc, name, lines, state, readBtn, wakeBtn, msgBtn, more), h('div', { class: 'win-body' }, task, doing, subs, tray, lined, returnBtn, details));
+    const el = h('section', { class: 'win', 'data-drop': `agent:${id}`, 'data-win': id }, h('div', { class: 'win-head' }, disc, name, h('div', { class: 'win-meta' }, state, lines), readBtn, wakeBtn, msgBtn, more), h('div', { class: 'win-body' }, task, doing, subs, tray, lined, returnBtn, details));
     const w = { el, name, disc, lines, tag, doingText, state, more, readBtn, wakeBtn, msgBtn, finishBtn, task, doing, subs, tray, lined, returnBtn, rows: new Map(), details, feed, input, unread, open: false };
     more.addEventListener('click', () => {
       w.open = !w.open;
