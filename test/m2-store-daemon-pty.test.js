@@ -547,7 +547,7 @@ test('ptyrun.py: creates 0o700 dir + 0o600 socket, survives abrupt client discon
   let stderr = '';
   relay.stderr.on('data', (c) => { stderr += c.toString('utf8'); });
   try {
-    for (let i = 0; i < 60 && !fs.existsSync(sock); i++) await new Promise((r) => setTimeout(r, 40));
+    for (let i = 0; i < 250 && !fs.existsSync(sock); i++) await new Promise((r) => setTimeout(r, 40));
     assert.equal(fs.existsSync(sock), true, `socket should exist (stderr=${stderr})`);
     assert.equal(fs.statSync(sockDir).mode & 0o777, 0o700, 'ptys dir must be 0o700');
     assert.equal(fs.statSync(sock).mode & 0o777, 0o600, 'pty socket must be 0o600');
@@ -575,7 +575,7 @@ test('ptyrun.py: creates 0o700 dir + 0o600 socket, survives abrupt client discon
   const sock2 = path.join(sockDir, 'term.sock');
   const relay2 = spawn('python3', [PTYRUN, sock2, 'sh', '-c', 'sleep 30'], { stdio: ['ignore', 'ignore', 'ignore'] });
   try {
-    for (let i = 0; i < 60 && !fs.existsSync(sock2); i++) await new Promise((r) => setTimeout(r, 40));
+    for (let i = 0; i < 250 && !fs.existsSync(sock2); i++) await new Promise((r) => setTimeout(r, 40));
     assert.equal(fs.existsSync(sock2), true);
     relay2.kill('SIGTERM');
     const code = await new Promise((resolve) => relay2.on('exit', resolve));
@@ -593,7 +593,7 @@ test('ptyrun.py: enforces MAX_CLIENTS cap without crashing', async () => {
   const relay = spawn('python3', [PTYRUN, sock, 'sh', '-c', 'sleep 30'], { stdio: ['ignore', 'ignore', 'ignore'] });
   const conns = [];
   try {
-    for (let i = 0; i < 60 && !fs.existsSync(sock); i++) await new Promise((r) => setTimeout(r, 40));
+    for (let i = 0; i < 250 && !fs.existsSync(sock); i++) await new Promise((r) => setTimeout(r, 40));
     assert.equal(fs.existsSync(sock), true);
 
     // Open 16 concurrent connections (MAX_CLIENTS = 16).
@@ -645,7 +645,10 @@ test('ptyrun.py: double SIGTERM and SIGHUP+SIGTERM still reap stubborn child and
     });
     let childPid = 0;
     try {
-      for (let i = 0; i < 80 && (!fs.existsSync(sock) || !fs.existsSync(pidFile)); i++) {
+      // The pid file exists a moment before the pid is in it (open, then write), so wait for the pid itself; and
+      // two Pythons can take seconds to start under a loaded machine (B13).
+      const pidWritten = () => fs.existsSync(pidFile) && Number(fs.readFileSync(pidFile, 'utf8').trim()) > 0;
+      for (let i = 0; i < 250 && (!fs.existsSync(sock) || !pidWritten()); i++) {
         await new Promise((r) => setTimeout(r, 40));
       }
       assert.equal(fs.existsSync(sock), true, `${label}: socket should exist`);
