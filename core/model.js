@@ -1591,7 +1591,7 @@ export function checkEvent(state, e, now = Date.now()) {
 const HEX_SHA = /^[0-9a-f]{3,64}$/i;
 const MAX_TITLE_LEN = 1000;
 const MAX_TEXT_LEN = 32768;
-const MAX_ARRAY_LEN = 1000;
+export const MAX_ARRAY_LEN = 1000;
 const TEXT_FIELDS = ['text', 'note', 'intent', 'doing', 'task', 'summary', 'cmd'];
 
 function validBranch(b) {

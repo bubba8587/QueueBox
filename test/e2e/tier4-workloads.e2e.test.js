@@ -213,4 +213,25 @@ describe('Tier 4 — Realistic Multi-Agent Workloads & Scale', () => {
     assert.equal(eRes.json.length, allEvents.length);
     assert.ok(httpMs < 5000, `HTTP board+events fetch took ${httpMs.toFixed(0)}ms (limit: 5000ms)`);
   });
+
+  test('4. A worktree change of more than 1000 files reaches the board in full (B7)', async (t) => {
+    const repo = createTempRepo();
+    t.after(() => repo.cleanup());
+    const wt = addWorktree(repo, 'codemod');
+    const srv = await startServer(repo.boardDir, { worktreeMs: 300 });
+    t.after(() => srv.close());
+    // The server counts what changes after its first look at a worktree, so the codemod runs once it watches.
+    await new Promise((r) => setTimeout(r, 1500));
+    fs.mkdirSync(path.join(wt, 'src', 'api', 'gen'), { recursive: true });
+    for (let i = 0; i < 1200; i++) fs.writeFileSync(path.join(wt, 'src', 'api', 'gen', `f${i}.js`), `export const n = ${i};\n`);
+    const logged = () => {
+      const log = path.join(repo.boardDir, 'live', 'events.jsonl');
+      if (!fs.existsSync(log)) return 0;
+      return fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+        .filter((e) => e.type === 'touch' && e.src === 'git').reduce((n, e) => n + e.files.length, 0);
+    };
+    await waitFor(() => logged() >= 1200, 15_000, 200);
+    assert.equal(logged(), 1200, 'every git-seen edit is logged, across several events');
+  });
+
 });

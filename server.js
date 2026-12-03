@@ -13,7 +13,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { recordServer, forgetServer } from './core/daemon.js';
 import { openStore, findBoardDir, parseLines } from './core/store.js';
-import { makeEvent, checkEvent, HUMAN, SYSTEM, worktreeAgentId, presence, autoApplyEvents } from './core/model.js';
+import { makeEvent, checkEvent, HUMAN, SYSTEM, worktreeAgentId, presence, autoApplyEvents, MAX_ARRAY_LEN } from './core/model.js';
 import { worktreeSnapshot, landed, changedBetween } from './core/worktrees.js';
 import { agentsInWorktree, branchBlocks } from './core/merges.js';
 import { startSession, listSessions, planWakes, wakePrompt, wakeSession, typeInto, memoryFromLog } from './core/launch.js';
@@ -722,7 +722,10 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
           if (!byAgent.has(owner)) byAgent.set(owner, []);
           byAgent.get(owner).push(f);
         }
-        for (const [agent, files] of byAgent) fresh.push(makeEvent(state, 'touch', agent, { files, op: 'edit', src: 'git' }, now));
+        // A big change (a codemod, a formatter run) goes in several events: one event holds at most MAX_ARRAY_LEN files.
+        for (const [agent, files] of byAgent) {
+          for (let i = 0; i < files.length; i += MAX_ARRAY_LEN) fresh.push(makeEvent(state, 'touch', agent, { files: files.slice(i, i + MAX_ARRAY_LEN), op: 'edit', src: 'git' }, now));
+        }
       }
       for (const m of Object.values(state.merges)) {
         // A branch marked ready with nothing ahead of the base is already "in" it; only real work lands.
@@ -761,6 +764,8 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
           await store.commitAsync([e], now);
         } catch (one) {
           if (!one.refused) return false;
+          // Refused for good (no retry would pass): said in the server's log, so it is never lost without a word.
+          console.error(`queuebox: refused a ${e.type} the server wrote: ${one.message}`);
         }
       }
     }
