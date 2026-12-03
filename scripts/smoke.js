@@ -80,11 +80,22 @@ try {
   const tiles = await page.locator('.tile').count();
   const blocks = await page.evaluate(() => window.queuebox.board.blocks.length);
   check(tiles >= blocks, `a tile per block (${tiles} for ${blocks})`);
+  // The map is a canvas the camera frames (Fit on first load), so it fits when every district is inside its frame.
   const fits = await page.evaluate(() => {
-    const w = document.getElementById('map-wrap');
-    return w.scrollHeight <= w.clientHeight + 1 && w.scrollWidth <= w.clientWidth + 1;
+    const w = document.getElementById('map-wrap').getBoundingClientRect();
+    const ds = [...document.querySelectorAll('.district')].map((d) => d.getBoundingClientRect());
+    return ds.length > 0 && ds.every((r) => r.left >= w.left - 1 && r.top >= w.top - 1 && r.right <= w.right + 1 && r.bottom <= w.bottom + 1);
   });
   check(fits, 'the whole map fits at 1440x900 without scrolling');
+
+  // Active only keeps the blocks with something going on. Checked before the drag below, which wakes the seeded
+  // board's one quiet block.
+  await page.click('#active-only');
+  await page.waitForTimeout(300);
+  const hidden = await page.locator('.slot[hidden]').count();
+  check(hidden > 0, `Active hides the quiet blocks (${hidden})`);
+  await page.click('#active-only');
+  await page.waitForTimeout(300);
   check((await page.locator('#tethers path').count()) === 0, 'no tethers until you point at an agent');
 
   // Drag a free tile into an agent's window: the agent holds it.
@@ -134,16 +145,9 @@ try {
     const head = await page.evaluate(() => window.queuebox.mergeRows.find((r) => r.entry.status === 'ready'));
     check(head?.entry.worktree === name, `arrow keys move ${name} to the head of the merge queue`);
     const act = await page.locator('.mq-row').first().locator('.btn').textContent().catch(() => '');
-    const want = head.level === 'danger' ? 'Ask to fix' : head.checks.some((c) => c.action === 'rebase') ? 'Rebase' : head.level === 'ok' ? 'Merge' : '';
+    const want = head.level === 'danger' ? 'Ask To Fix' : head.checks.some((c) => c.action === 'rebase') ? 'Rebase' : head.level === 'ok' ? 'Merge' : '';
     check((act || '') === want, `the head's button says ${want || 'nothing'} (${act || 'none'})`);
   }
-
-  // Active only keeps the blocks with something going on.
-  await page.click('#active-only');
-  await page.waitForTimeout(300);
-  const hidden = await page.locator('.slot[hidden]').count();
-  check(hidden > 0, `Active hides the quiet blocks (${hidden})`);
-  await page.click('#active-only');
 
   // Scrubbing the timeline replays the past; Live returns.
   const tl = await page.locator('.tl-svg').boundingBox();
