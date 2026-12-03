@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'cli.js');
@@ -62,35 +62,24 @@ function authHeaders() {
   return token ? { authorization: `Bearer ${token}` } : {};
 }
 
-// Whether a QueueBox server for this board answers on the port.
+// Whether a QueueBox server for this board answers on the port: its health check names this board's folder.
 async function answers(port, boardDir, timeout = 800) {
   try {
-    const ours = JSON.parse(fs.readFileSync(path.join(boardDir, 'board.json'), 'utf8'));
-    const resolvedDir = path.resolve(boardDir);
-    const headers = authHeaders();
-    try {
-      const healthRes = await fetch(`http://127.0.0.1:${port}/api/health`, {
-        headers,
-        signal: AbortSignal.timeout(timeout),
-      });
-      if (healthRes.ok) {
-        const data = await healthRes.json();
-        if (!data?.ok) return false;
-        if (data.boardDir) return path.resolve(data.boardDir) === resolvedDir;
-        if (data.board !== undefined) return data.board === ours.name;
-        return false;
-      }
-    } catch (err) {
-      if (err?.name === 'TimeoutError' || err?.name === 'AbortError') return false;
-      // Fall through to /api/board fallback for older servers or transient errors.
-    }
-    const res = await fetch(`http://127.0.0.1:${port}/api/board`, {
-      headers,
-      signal: AbortSignal.timeout(timeout),
-    });
+    const res = await fetch(`http://127.0.0.1:${port}/api/health`, { headers: authHeaders(), signal: AbortSignal.timeout(timeout) });
     if (!res.ok) return false;
-    const board = await res.json();
-    return board?.name === ours.name;
+    const data = await res.json();
+    return !!data?.ok && typeof data.boardDir === 'string' && path.resolve(data.boardDir) === path.resolve(boardDir);
+  } catch {
+    return false;
+  }
+}
+
+// Whether the process is a `qb serve` of this install, by its command line: a server too busy to answer (a long
+// fold, a slow git call) is still ours to stop, and a pid the system has given to something else is not.
+function servesHere(pid) {
+  try {
+    const cmd = execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 });
+    return cmd.includes(CLI) && /\sserve(\s|$)/.test(cmd);
   } catch {
     return false;
   }
@@ -183,7 +172,8 @@ async function withServerLock(boardDir, fn, { waitMs = SERVER_LOCK_WAIT_MS, stal
 export async function runningServer(boardDir) {
   const info = readInfo(boardDir);
   if (!info?.pid || !info?.port || !alive(info.pid)) return null;
-  return (await answers(info.port, boardDir)) ? info : null;
+  // One still starting (not listening yet) counts: starting a second would race it for the port.
+  return (await answers(info.port, boardDir)) || servesHere(info.pid) ? info : null;
 }
 
 // Starts the server unless it runs already. `wait: false` returns right after spawning (the hooks use it, so a
@@ -231,17 +221,11 @@ export async function ensureServer(boardDir, { port, wait = true, waitChecks = 5
         }
         await new Promise((r) => setTimeout(r, 100));
       }
-      if (!ready) {
-        try {
-          process.kill(child.pid, 'SIGTERM');
-        } catch {
-          // Process may have already exited.
-        }
-        forget(boardDir, info);
-        throw new Error(`The board server did not answer on port ${chosen} in time; see ${logFile(boardDir)}.`);
-      }
+      // Still alive but not answering yet: a big log or repository takes a while to fold before the server listens.
+      // It is left to finish starting; `qb down` stops it like any other.
+      if (!ready) return { ...info, started: true, ready: false };
     }
-    return { ...info, started: true };
+    return { ...info, started: true, ready: true };
   });
 }
 
@@ -252,7 +236,7 @@ export async function stopServer(boardDir) {
     return false;
   }
   // Verify the recorded PID/port is still our QueueBox server before sending SIGTERM (avoid killing a recycled PID).
-  if (!info.port || !(await answers(info.port, boardDir, 800))) {
+  if (!(info.port && (await answers(info.port, boardDir, 800))) && !servesHere(info.pid)) {
     forget(boardDir, info);
     return false;
   }

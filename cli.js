@@ -912,7 +912,7 @@ const commands = {
       lines.push(`  ✓ Claude Code  ${had ? 'hooked up' : 'hooked up just now'}: every session started here joins the board`);
     }
     const srv = await ensureServer(boardDir, { port });
-    lines.push(`  ✓ Server       ${srv.started ? 'started' : 'already running'} in the background (pid ${srv.pid})`);
+    lines.push(`  ✓ Server       ${!srv.started ? 'already running' : srv.ready === false ? 'starting, not answering yet (a big board takes a moment)' : 'started'} in the background (pid ${srv.pid})`);
     if (ctx.flags['no-open']) lines.push(`  - Page         not opened (--no-open): ${srv.url}`);
     else {
       openBrowser(srv.url);

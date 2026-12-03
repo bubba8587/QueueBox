@@ -372,15 +372,22 @@ test('daemon: concurrent ensureServer() calls serialize via .server.lock and spa
   }
 });
 
-test('daemon: ensureServer throws explicit error on startup timeout and cleans up server.json', async () => {
+test('daemon: a server slow to answer is left starting, and stopServer stops one too busy to answer (B10, B8)', async () => {
   const { dir, boardDir } = makeTempBoard();
   try {
-    await assert.rejects(
-      ensureServer(boardDir, { wait: true, waitChecks: 0 }),
-      /did not answer on port/,
-    );
-    const info = JSON.parse(fs.readFileSync(path.join(boardDir, 'live', 'server.json'), 'utf8'));
-    assert.equal(info.pid, null);
+    // No checks: ensureServer can't have seen it answer, so it reports it still starting and keeps its record.
+    const srv = await ensureServer(boardDir, { wait: true, waitChecks: 0 });
+    assert.equal(srv.started, true);
+    assert.equal(srv.ready, false);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(boardDir, 'live', 'server.json'), 'utf8')).pid, srv.pid);
+    assert.doesNotThrow(() => process.kill(srv.pid, 0));
+    // Still starting, it counts as running: a second start doesn't race it for the port.
+    assert.equal((await ensureServer(boardDir, { wait: false })).pid, srv.pid);
+    // Frozen, it can't answer: it is still this board's server, and qb down still stops it.
+    process.kill(srv.pid, 'SIGSTOP');
+    assert.equal(await stopServer(boardDir), true);
+    assert.throws(() => process.kill(srv.pid, 0));
+    assert.equal(JSON.parse(fs.readFileSync(path.join(boardDir, 'live', 'server.json'), 'utf8')).pid, null);
   } finally {
     await stopServer(boardDir);
     fs.rmSync(dir, { recursive: true, force: true });
