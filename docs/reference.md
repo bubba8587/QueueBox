@@ -14,6 +14,8 @@ qb snapshot --out <dir>  # a standalone page of this session, to share or look b
 qb help                  # everything else
 ```
 
+Every command takes `--json` for output a script can read (a refusal then comes on stdout as `{ "error": … }`), `--help` for its own usage line and `--version`; a mistyped command gets the nearest one suggested. A flag that takes a value (`--for`, `--port`, `--timeout`, `-n`…) takes the next argument whatever it starts with, and a bad value is refused rather than ignored.
+
 A snapshot needs no server: serve its folder with any static server and the page replays the session, read-only. To try the board without a session of your own, `node scripts/smoke.js --keep` serves a throwaway board seeded from a recorded session (`test/fixtures/`).
 
 ## The first board
@@ -122,6 +124,8 @@ qb board rename <block|district> "New name"
 The page sends the same changes to `POST /api/board` (`{ "op": "split", "block": "ui" }`, answered `{ ok, board }` or `{ ok: false, code, message }`), as the person. A change is refused while a block it touches is reserved by someone else, queued or frozen; a split is refused if any file would change block other than the split one's going to its parts. Open items of a block that goes away move to the block that took its files (a split's biggest part).
 
 **Remote agents:** `qb serve --host 0.0.0.0` with `QUEUEBOX_TOKEN` set, and agents elsewhere set `QUEUEBOX_URL` (and the token). The CLI then talks HTTP; the hooks still need the board on disk.
+
+**The server's limits:** `GET /api/health` answers `{ ok, board, boardDir }` without the token from this machine (`qb up` and `qb down` use it to know their server). A request body over 1 MiB is refused with 413, and at most 100 pages stream the log at once (`QUEUEBOX_MAX_SSE`; the next gets 503). The page is served with a content security policy that allows scripts and connections only to the board itself. The checks every event passes (`checkEvent`) also bound sizes: a title up to 1,000 characters, other text up to 32,768, at most 1,000 files, blocks or ids in one event (the server splits a bigger git-seen change); a `branch` follows git's own rules for a branch name and a `commit` is a hex hash.
 
 ## What it doesn't do yet
 
