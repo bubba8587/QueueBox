@@ -13,7 +13,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { recordServer, forgetServer } from './core/daemon.js';
 import { openStore, findBoardDir, parseLines } from './core/store.js';
-import { makeEvent, checkEvent, HUMAN, SYSTEM, worktreeAgentId, presence, autoApplyEvents, MAX_ARRAY_LEN } from './core/model.js';
+import { makeEvent, HUMAN, SYSTEM, worktreeAgentId, presence, autoApplyEvents, MAX_ARRAY_LEN } from './core/model.js';
 import { worktreeSnapshot, landed, changedBetween } from './core/worktrees.js';
 import { agentsInWorktree, branchBlocks } from './core/merges.js';
 import { startSession, listSessions, planWakes, wakePrompt, wakeSession, typeInto, memoryFromLog } from './core/launch.js';
@@ -295,32 +295,6 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
   // (board.nudgeIdle) turns it off; so does QUEUEBOX=off or QUEUEBOX_WAKE=off for the server.
   // Rebuilt from the log, so a restart doesn't nudge every idle agent again (B29).
   const wakeMemory = memoryFromLog(events);
-  // Appends pre-checked events directly while the caller already holds `store.withLockAsync`.
-  function appendEventsUnderLock(evs, fresh, now) {
-    for (const e of evs) {
-      const why = checkEvent(fresh, e, now);
-      if (why) throw Object.assign(new Error(why), { refused: true });
-    }
-    if (!evs.length) return;
-    let needsNl = false;
-    try {
-      const fd = fs.openSync(store.eventsPath, 'r');
-      try {
-        const total = fs.fstatSync(fd).size;
-        if (total > 0) {
-          const b = Buffer.alloc(1);
-          fs.readSync(fd, b, 0, 1, total - 1);
-          needsNl = b[0] !== 10;
-        }
-      } finally {
-        fs.closeSync(fd);
-      }
-    } catch {
-      needsNl = false;
-    }
-    const text = (needsNl ? '\n' : '') + evs.map((e) => JSON.stringify(e)).join('\n') + '\n';
-    fs.appendFileSync(store.eventsPath, text);
-  }
   // One wake: reserve its queued block first (under the lock; someone faster means it wakes only for the rest),
   // wake the session, log it. Returns the note's text, or null when nothing was left to wake it for.
   async function runWake(plan) {
@@ -336,7 +310,7 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
             const evs = plan.claim.take.map((item) =>
               makeEvent(fresh, 'item.update', HUMAN, { item, assignee: plan.agent, status: 'doing', note: 'taken from the queue' }, now),
             );
-            appendEventsUnderLock(evs, fresh, now);
+            store.commitLocked(evs, now);
           });
         } else {
           await store.commitAsync([

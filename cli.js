@@ -8,7 +8,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  HUMAN, UNMAPPED, OUTCOMES, ITEM_STATUS, reduce, makeEvent, checkEvent, findBlock, blockMeta, agentName, presence, alerts, queue,
+  HUMAN, UNMAPPED, OUTCOMES, ITEM_STATUS, reduce, makeEvent, findBlock, blockMeta, agentName, presence, alerts, queue,
   itemCounts, describeEvent, clock, ago, queuedIntent, activityOf, queueEntries, nextFor, queuePlan, isIdleFree, EVENT_TYPES,
 } from './core/model.js';
 import { blockForPath, matchDetail, normalizePath } from './core/glob.js';
@@ -334,29 +334,12 @@ const commands = {
             makeEvent(fresh, 'item.update', ctx.me, { item: it.id, status: 'doing', assignee: ctx.me, note: 'taken from the queue' }, now),
             makeEvent(fresh, 'agent.status', ctx.me, { task: `${it.id}: ${it.title}`, status: 'working' }, now),
           );
-          for (const e of events) {
-            const why = checkEvent(fresh, e, now);
-            if (why) throw new Refusal(why);
-          }
-          fs.mkdirSync(ctx.store.live, { recursive: true });
-          let needsNewline = false;
           try {
-            const sz = fs.statSync(ctx.store.eventsPath).size;
-            if (sz > 0) {
-              const fd = fs.openSync(ctx.store.eventsPath, 'r');
-              try {
-                const b = Buffer.alloc(1);
-                fs.readSync(fd, b, 0, 1, sz - 1);
-                needsNewline = b[0] !== 10;
-              } finally {
-                fs.closeSync(fd);
-              }
-            }
-          } catch {
-            // No log yet.
+            ctx.store.commitLocked(events, now);
+          } catch (err) {
+            if (err.refused) throw new Refusal(err.message);
+            throw err;
           }
-          const prefix = needsNewline ? '\n' : '';
-          fs.appendFileSync(ctx.store.eventsPath, prefix + events.map((e) => JSON.stringify(e)).join('\n') + '\n');
           return true;
         });
         if (!claimed) throw new Refusal(`${it.id} was just taken from the queue by someone else.`);

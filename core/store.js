@@ -448,6 +448,11 @@ export function openStore(boardDir = findBoardDir(), { cwd = process.cwd(), lock
     commitAsync(events, now = Date.now()) {
       return withLockAsync(() => appendLocked(events, now));
     },
+    // Commit for a caller already inside withLock or withLockAsync: a check of the state and the append it decides
+    // on happen under one hold (taking an item only while it is still queued).
+    commitLocked(events, now = Date.now()) {
+      return appendLocked(events, now);
+    },
     // Reshape the board (core/board-ops.js): under the lock, read board.json, apply the change to the state as it
     // stands, validate, write it whole (a temporary file renamed over it), then log a board.change event. Throws a
     // refusal ({ code, message, refused: true }) and writes nothing when the change isn't allowed.
