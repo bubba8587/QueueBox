@@ -545,7 +545,10 @@ const commands = {
         await commit(ctx, [ev(ctx, 'block.queue', { item: it.id })]);
         return out(ctx, `Queued ${it.id} (${it.title}), with no block yet.`);
       }
-      await commit(ctx, [ev(ctx, 'block.queue', { block: it.block, item: it.id })]);
+      // Handed back to the queue it is the team's again: no one's, and open. (Queuing alone keeps an item's
+      // assignee, so an applied suggestion can queue an item for its agent behind the block's holder.)
+      const back = it.assignee || it.status === 'doing' || it.status === 'blocked' ? [ev(ctx, 'item.update', { item: it.id, assignee: null, status: 'open', note: 'back on the queue' })] : [];
+      await commit(ctx, [...back, ev(ctx, 'block.queue', { block: it.block, item: it.id })]);
       return out(ctx, `Queued ${it.id} (${it.title}) with ${blockMeta(ctx.state, it.block).name}.`);
     }
     const b = needBlock(ctx, ctx.pos[0]);

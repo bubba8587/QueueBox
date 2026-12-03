@@ -1353,6 +1353,32 @@ test('the Stop hook only marks the turn ended; agents suggest work rather than r
   }
 });
 
+test('an applied suggestion keeps its item with its agent while the block waits, and the page can unassign an item', async () => {
+  const { suggestionPlan } = await import('../core/model.js');
+  const t = tmpBoard();
+  try {
+    const human = cliIn(t.dir);
+    human('task', 'Fix the pass', '--block', 'engine');
+    cliIn(t.dir, 'cc-aaaa1111')('reserve', 'engine');
+    cliIn(t.dir, 'cc-bbbb2222')('doing', 'nothing much');
+    const s = cliIn(t.dir, 'cc-bbbb2222')('suggest', 'cc-bbbb2222:T1');
+    assert.equal(s.code, 0, s.err);
+    const store = openStore(t.boardDir);
+    const sug = Object.values(store.state().items).find((it) => it.kind === 'suggestion');
+    const plan = suggestionPlan(store.state(), sug.id);
+    assert.deepEqual(plan.events.map((e) => e.type).slice(0, 2), ['item.update', 'block.queue']);
+    store.commit(plan.events.map((e) => makeEvent(store.state(), e.type, HUMAN, (({ type, ...rest }) => rest)(e))));
+    // Engine is reserved by someone else, so T1 waits in the queue behind it, still the suggested agent's.
+    assert.equal(store.state().items.T1.assignee, 'cc-bbbb2222');
+    assert.ok(store.state().items.T1.queued);
+    // The page's Send to General Queue: no one's again (B9).
+    const st = store.state();
+    assert.equal(checkEvent(st, makeEvent(st, 'item.update', HUMAN, { item: 'T1', assignee: null, status: 'open' })), null);
+  } finally {
+    t.done();
+  }
+});
+
 test('qb ask --wait blocks until the answer, and a message to an agent that ended its turn waits for its next run', async () => {
   const { readsSoon } = await import('../core/model.js');
   const t = tmpBoard();

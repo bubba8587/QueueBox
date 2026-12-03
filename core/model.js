@@ -638,10 +638,9 @@ export function apply(state, e) {
         const it = state.items[e.item];
         if (it && !it.queued) {
           unindexItem(state, it);
+          // Queued with its block, it keeps whoever it was given to: an applied suggestion gives an item to an agent
+          // and queues it behind the block's holder (coordination.md), and the queue doesn't hand it to anyone else.
           it.queued = { pos: ++state.queueSeq, ts: e.ts, by: actor };
-          // Back on the queue it is the team's: nobody's, and open.
-          if (it.assignee) it.assignee = null;
-          if (it.status === 'doing' || it.status === 'blocked') it.status = 'open';
           it.history.push({ ts: e.ts, by: actor, status: it.status, note: 'queued' });
           indexItem(state, it);
         }

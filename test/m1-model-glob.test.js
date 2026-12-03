@@ -173,27 +173,25 @@ test('ARCH-10: secondary indexes stay in sync across item lifecycle and power se
 // -----------------------------------------------------------------------------
 // ARCH-05 & ARCH-06: Queue State Integrity
 
-test('ARCH-05: queueing an item with a block clears assignee, resets doing/blocked -> open, and logs history', () => {
+test('ARCH-05: queueing an item with a block keeps its assignee and status, indexes it and logs history', () => {
+  // Queuing alone keeps whose an item is (an applied suggestion queues an item for its agent behind the block's
+  // holder); handing it back to the team is an item.update first (qb queue <item> sends both).
   const st = createState(BOARD);
   run(st, 'agent.join', 'a1', { agent: { id: 'a1', name: 'Heron' } }, 10);
   run(st, 'item.add', HUMAN, { item: { kind: 'task', title: 'work', block: 'engine', assignee: 'a1', status: 'doing' } }, 11);
   run(st, 'item.add', HUMAN, { item: { kind: 'bug', title: 'stuck', block: 'engine', assignee: 'a1', status: 'blocked' } }, 12);
 
-  assert.equal(st.itemsByAssignee.get('a1').size, 2);
-  assert.equal(blockedItems(st, 'a1').length, 1);
-
   run(st, 'block.queue', HUMAN, { block: 'engine', item: 'T1' }, 13);
-  assert.equal(st.items.T1.assignee, null);
-  assert.equal(st.items.T1.status, 'open');
+  assert.equal(st.items.T1.assignee, 'a1');
+  assert.equal(st.items.T1.status, 'doing');
   assert.ok(st.items.T1.queued);
   assert.equal(st.items.T1.history.at(-1).note, 'queued');
-  assert.equal(st.itemsByAssignee.get('a1').has('T1'), false);
+  assert.equal(st.itemsByAssignee.get('a1').has('T1'), true);
 
-  run(st, 'block.queue', HUMAN, { block: 'engine', item: 'B1' }, 14);
+  run(st, 'item.update', HUMAN, { item: 'B1', assignee: null, status: 'open' }, 14);
+  run(st, 'block.queue', HUMAN, { block: 'engine', item: 'B1' }, 15);
   assert.equal(st.items.B1.assignee, null);
   assert.equal(st.items.B1.status, 'open');
-  assert.equal(st.items.B1.history.at(-1).note, 'queued');
-  assert.equal(st.itemsByAssignee.has('a1'), false);
   assert.equal(blockedItems(st, 'a1').length, 0);
   assert.deepEqual(st.blocks.engine.queued.items, ['T1', 'B1']);
 });
