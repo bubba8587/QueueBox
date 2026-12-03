@@ -294,8 +294,8 @@ test('SR-09 / SR-10 / SR-17: checkShape validates assignee, commit, branch, stri
   }
   assert.equal(checkEvent(st, makeEvent(st, 'merge.ready', 'a1', { worktree: 'wt1', commit: 'deadbeef1234', ahead: 1 }, 12), 12), null);
 
-  // Branch validation (safe git refname).
-  for (const bad of ['-evil', '--upload-pack=x', 'main; rm -rf /', '$(id)', 'a`id`', 'a..b', 'foo.lock', 'a b', 'a'.repeat(256)]) {
+  // Branch validation (git's refname rules; shell punctuation is quoted where the branch meets a shell, B12).
+  for (const bad of ['-evil', '--upload-pack=x', 'main; rm -rf /', 'a..b', 'foo.lock', 'a b', 'a'.repeat(256)]) {
     const e = makeEvent(st, 'merge.ready', 'a1', { worktree: 'wt1', branch: bad, commit: 'deadbeef', ahead: 1 }, 12);
     assert.ok(checkEvent(st, e, 12), `should reject branch ${bad}`);
   }
@@ -473,3 +473,27 @@ test('ARCH-19 / SR-04: 2-wildcard glob x/a*a*b uses DP matcher and completes rap
   assert.ok(elapsed < 20, `2-wildcard glob took ${elapsed.toFixed(2)}ms, expected < 20ms`);
 });
 
+
+test('a board.json pattern past the brace limits claims nothing instead of breaking every fold (B11)', () => {
+  const blocks = [
+    { id: 'big', name: 'Big', district: 'core', paths: ['{a,b,c,d}{a,b,c,d}{a,b,c,d}{a,b,c,d}{a,b,c,d}/**'] },
+    { id: 'engine', name: 'Engine', district: 'core', paths: ['src/engine/**'] },
+  ];
+  const idx = compileIndex(blocks);
+  assert.equal(blockForPath(idx, 'src/engine/pass.ts'), 'engine');
+  assert.equal(blockForPath(idx, 'aaaaa/x.ts'), null);
+  const st = createState({ ...BOARD, blocks });
+  run(st, 'touch', 'a1', { files: ['src/engine/pass.ts'], op: 'edit' }, 10);
+  assert.equal(st.blocks.engine.touches.length, 1);
+});
+
+test('merge.ready takes any branch name git takes, shell punctuation included (B12)', () => {
+  const st = createState(BOARD);
+  run(st, 'agent.join', 'a1', { agent: { id: 'a1', name: 'Heron' } }, 10);
+  for (const branch of ["fix/it's-(done)!", 'a&b;c$d', 'feat/x|y']) {
+    assert.equal(checkEvent(st, makeEvent(st, 'merge.ready', 'a1', { worktree: 'wt1', branch, commit: 'deadbeef', ahead: 1 }, 12), 12), null, branch);
+  }
+  for (const branch of ['has space', 'a..b', 'x~1', 'y^2', 'q:r', 'w*']) {
+    assert.match(checkEvent(st, makeEvent(st, 'merge.ready', 'a1', { worktree: 'wt1', branch, commit: 'deadbeef', ahead: 1 }, 12), 12) || '', /refname/, branch);
+  }
+});

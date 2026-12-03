@@ -173,7 +173,15 @@ export function compileIndex(blocks) {
   const entries = [];
   for (const block of blocks) {
     for (const raw of block.paths || []) {
-      for (const pattern of expandBraces(raw)) {
+      // A pattern past the brace limits claims nothing, so its files show as Unmapped: a board.json edited by hand
+      // still loads, and a change made through the board is refused with the reason (board-ops).
+      let expanded;
+      try {
+        expanded = expandBraces(raw);
+      } catch {
+        continue;
+      }
+      for (const pattern of expanded) {
         entries.push({ block: block.id, pattern, re: globToRegExp(pattern), spec: specificity(pattern) });
       }
     }

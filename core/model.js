@@ -1599,7 +1599,9 @@ function validBranch(b) {
   if (b === '@' || b.startsWith('-') || b.startsWith('/') || b.endsWith('/') || b.endsWith('.') || b.endsWith('.lock')) return false;
   if (b.includes('..') || b.includes('@{') || b.includes('//')) return false;
   if (b.split('/').some((seg) => seg.startsWith('.') || seg.endsWith('.lock'))) return false;
-  if (/[\x00-\x1f\x7f\s~^:?*[\]\\;|&$`<>()'"!]/.test(b)) return false;
+  // git's own rules (git check-ref-format), no stricter: the merge command quotes the branch for the shell, and
+  // git gets it as an argument, never through one.
+  if (/[\x00-\x1f\x7f\s~^:?*[\]\\]/.test(b)) return false;
   return true;
 }
 
