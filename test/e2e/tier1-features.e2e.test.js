@@ -437,7 +437,7 @@ describe('Tier 1 — Isolated Feature Coverage', () => {
     assert.match(html, /<meta\s+charset="utf-8"/i, 'ui/index.html must declare <meta charset="utf-8">');
     assert.match(html, /<meta\s+name="viewport"/i, 'ui/index.html must declare <meta name="viewport">');
     assert.match(html, /<script\s+src="ui\/theme-boot\.js"/i, 'ui/index.html must load external ui/theme-boot.js');
-    assert.doesNotMatch(html, /<script(?:\s[^>]*)?>[\s\S]*?\S[\s\S]*?<\/script>/i, 'ui/index.html must not contain inline <script> blocks');
+    assert.doesNotMatch(html, /<script(?:\s[^>]*)?>(?:(?!<\/script>)[\s\S])*?(?!<\/script>)\S(?:(?!<\/script>)[\s\S])*?<\/script>/i, 'ui/index.html must not contain inline <script> blocks');
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'ui', 'theme-boot.js')), 'ui/theme-boot.js must exist');
   });
 });

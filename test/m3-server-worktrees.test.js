@@ -374,7 +374,7 @@ test('M3 #11: token auth, /api/health loopback access, and security headers on a
           assert.equal(headers.get('referrer-policy'), 'no-referrer', `${label}: referrer-policy`);
           const csp = headers.get('content-security-policy') || '';
           assert.match(csp, /default-src 'self'/, `${label}: default-src`);
-          assert.match(csp, /script-src 'self' 'unsafe-inline'/, `${label}: script-src`);
+          assert.match(csp, /script-src 'self';/, `${label}: script-src`);
           assert.match(csp, /style-src 'self' 'unsafe-inline'/, `${label}: style-src`);
           assert.match(csp, /img-src 'self' data:/, `${label}: img-src`);
           assert.match(csp, /frame-ancestors 'none'/, `${label}: frame-ancestors`);

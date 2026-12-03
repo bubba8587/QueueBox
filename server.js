@@ -48,11 +48,13 @@ const SECURITY_HEADERS = {
   'x-frame-options': 'DENY',
   'referrer-policy': 'no-referrer',
   'content-security-policy':
-    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
 };
 
-export function pageHtml(fragment) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="queuebox" content="server"></head><body>\n${fragment}\n</body></html>`;
+// ui/index.html is a whole document; the server marks it as served (ui/source.js reads the mark), which a snapshot's
+// copy of the same file is not.
+export function pageHtml(html) {
+  return html.replace(/<head>/i, '<head>\n<meta name="queuebox" content="server">');
 }
 
 // Without a token the board answers only to this machine: it binds a loopback address, and a request whose Host

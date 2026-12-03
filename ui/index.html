@@ -1,3 +1,8 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>QueueBox</title>
 <link rel="icon" id="favicon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext x='16' y='23' text-anchor='middle' font-family='system-ui,sans-serif' font-weight='900' font-size='19' letter-spacing='-1' fill='%236ea8ff'%3E%5BQ%5D%3C/text%3E%3C/svg%3E">
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -6,19 +11,14 @@
 <link rel="stylesheet" href="ui/theme/kit.css">
 <link rel="preload" href="ui/fonts/AlloVariable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="ui/styles.css">
-<script>
-  // The saved light or dark mode before the first paint (the theme kit applies the rest once its module loads).
-  try {
-    const mode = JSON.parse(localStorage.getItem('solenoid.theme') || '{}').mode === 'light' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = mode;
-    document.documentElement.style.colorScheme = mode;
-  } catch {}
-</script>
+<script src="ui/theme-boot.js"></script>
 <style>
   /* Only until the stylesheets arrive: the palette's own window color (--app-bg) wins once they do. */
   body { background: var(--app-bg, #141414); }
   :root[data-theme="light"] body { background: var(--app-bg, #f4f5f7); }
 </style>
+</head>
+<body>
 <div class="app" id="app">
   <nav class="menubar" id="menubar" aria-label="Menus"></nav>
   <header class="topbar">
@@ -51,3 +51,5 @@
 <div class="scrim" id="scrim"></div>
 <svg class="tethers" id="tethers" aria-hidden="true"></svg>
 <script type="module" src="ui/app.js"></script>
+</body>
+</html>
