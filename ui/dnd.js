@@ -156,7 +156,7 @@ export function enableDnd(ctx) {
     if (!target || !it) return;
     if (target.kind.startsWith('agent:')) ctx.sendItem?.(it, target.kind.slice(6), target.el);
     else if (target.kind === 'queue' && it.block && !it.queued) {
-      (it.assignee ? ctx.act.updateItem(it.id, { assignee: '', status: 'open' }) : Promise.resolve()).then(() => ctx.act.queueItem(it));
+      (it.assignee ? ctx.act.updateItem(it.id, { assignee: null, status: 'open' }) : Promise.resolve()).then(() => ctx.act.queueItem(it));
     }
   }
 

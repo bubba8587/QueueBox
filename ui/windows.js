@@ -299,7 +299,7 @@ export function createSide(ctx, root) {
     if (!to || to === from || to === HUMAN) return;
     // The General Queue: it is no one's again, and waits there for whoever is free.
     if (to === 'queue') {
-      const back = () => (from ? ctx.act.updateItem(it.id, { assignee: '', status: 'open' }) : Promise.resolve()).then(() => it.block && !it.queued && ctx.act.queueItem(it));
+      const back = () => (from ? ctx.act.updateItem(it.id, { assignee: null, status: 'open' }) : Promise.resolve()).then(() => it.block && !it.queued && ctx.act.queueItem(it));
       if (it.status === 'doing' && from) {
         return openPopover({
           key: `mv:${it.id}`,
