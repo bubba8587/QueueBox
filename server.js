@@ -42,6 +42,8 @@ const STATIC_ROOT_DIRS = new Map(
   }),
 );
 const MAX_BODY_BYTES = 1024 * 1024;
+// How long the rest of an oversized upload is read and dropped before it is refused anyway (see readBody).
+const LINGER_MS = 2000;
 const MARK = 64;
 const SECURITY_HEADERS = {
   'x-content-type-options': 'nosniff',
@@ -856,33 +858,38 @@ function json(res, status, body, headers = {}) {
   res.end(JSON.stringify(body));
 }
 
+// A body over the limit is refused with 413, but only once the client has finished sending it (read and dropped):
+// closing a socket with the client's upload still unread sends a TCP reset, which can wipe the 413 out of the
+// client's buffer before it reads it. An upload still going after LINGER_MS is refused there and then.
 function readBody(req, limit = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
-    const declared = Number(req.headers['content-length']);
-    if (Number.isFinite(declared) && declared > limit) {
-      req.pause();
-      return reject(Object.assign(new Error('Body too large.'), { status: 413 }));
-    }
     const chunks = [];
     let bytes = 0;
     let settled = false;
+    let linger = null;
     const fail = (err) => {
       if (settled) return;
       settled = true;
+      clearTimeout(linger);
       reject(err);
     };
+    const tooLarge = () => Object.assign(new Error('Body too large.'), { status: 413 });
+    const refuse = () => {
+      if (linger) return;
+      chunks.length = 0;
+      linger = setTimeout(() => fail(tooLarge()), LINGER_MS);
+    };
+    const declared = Number(req.headers['content-length']);
+    if (Number.isFinite(declared) && declared > limit) refuse();
     req.on('data', (chunk) => {
-      if (settled) return;
+      if (settled || linger) return;
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       bytes += buf.length;
-      if (bytes > limit) {
-        req.pause();
-        fail(Object.assign(new Error('Body too large.'), { status: 413 }));
-        return;
-      }
+      if (bytes > limit) return refuse();
       chunks.push(buf);
     });
     req.on('end', () => {
+      if (linger) return fail(tooLarge());
       if (settled) return;
       settled = true;
       resolve(Buffer.concat(chunks, bytes).toString('utf8'));
