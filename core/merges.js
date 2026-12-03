@@ -156,7 +156,13 @@ export function mergeChecks(state, snap, now) {
   });
 }
 
+function shellQuote(value) {
+  return `'${String(value ?? '').replace(/'/g, "'\\''")}'`;
+}
+
 export function mergeCommand(entry, base) {
-  return `git merge --no-ff ${entry.branch || entry.worktree}${base ? `  # into ${base}` : ''}`;
+  const ref = entry?.branch || entry?.worktree || '';
+  const safeBase = base ? String(base).replace(/[\r\n\x00-\x1f\x7f]+/g, ' ').trim() : '';
+  return `git merge --no-ff -- ${shellQuote(ref)}${safeBase ? `  # into ${safeBase}` : ''}`;
 }
 

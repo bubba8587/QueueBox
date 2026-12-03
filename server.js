@@ -6,13 +6,14 @@
 // (the browser sends the last id it saw) gets exactly what it missed, in the log's order.
 
 import http from 'node:http';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { recordServer, forgetServer } from './core/daemon.js';
 import { openStore, findBoardDir, parseLines } from './core/store.js';
-import { makeEvent, HUMAN, SYSTEM, worktreeAgentId, presence, autoApplyEvents } from './core/model.js';
+import { makeEvent, checkEvent, HUMAN, SYSTEM, worktreeAgentId, presence, autoApplyEvents } from './core/model.js';
 import { worktreeSnapshot, landed, changedBetween } from './core/worktrees.js';
 import { agentsInWorktree, branchBlocks } from './core/merges.js';
 import { startSession, listSessions, planWakes, wakePrompt, wakeSession, typeInto, memoryFromLog } from './core/launch.js';
@@ -30,6 +31,25 @@ const MIME = {
   '.woff2': 'font/woff2',
 };
 const STATIC_ROOTS = ['ui', 'core', 'adapters'];
+const STATIC_ROOT_DIRS = new Map(
+  STATIC_ROOTS.map((name) => {
+    const p = path.resolve(HERE, name);
+    try {
+      return [name, fs.realpathSync(p)];
+    } catch {
+      return [name, p];
+    }
+  }),
+);
+const MAX_BODY_BYTES = 1024 * 1024;
+const MARK = 64;
+const SECURITY_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'no-referrer',
+  'content-security-policy':
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+};
 
 export function pageHtml(fragment) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="queuebox" content="server"></head><body>\n${fragment}\n</body></html>`;
@@ -45,6 +65,36 @@ export function isLoopbackHostHeader(header) {
   return !!m && (['localhost', '[::1]'].includes(m[1].toLowerCase()) || /^127\.\d+\.\d+\.\d+$/.test(m[1]));
 }
 
+function isLoopbackRemote(addr) {
+  const s = String(addr || '');
+  return s === '127.0.0.1' || s === '::1' || s === '::ffff:127.0.0.1' || /^127\.\d+\.\d+\.\d+$/.test(s) || /^::ffff:127\.\d+\.\d+\.\d+$/.test(s);
+}
+
+function tokenMatches(candidate, expected) {
+  if (typeof candidate !== 'string' || !expected) return false;
+  const a = Buffer.from(candidate, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) {
+    crypto.timingSafeEqual(b, b);
+    return false;
+  }
+  return crypto.timingSafeEqual(a, b);
+}
+
+function hasValidToken(req, url, expected) {
+  const auth = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+  const bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+  const queryToken = url.searchParams.get('token') || '';
+  return tokenMatches(bearer, expected) || tokenMatches(queryToken, expected);
+}
+
+function readMark(fd, offset) {
+  const start = Math.max(0, offset - MARK);
+  const buf = Buffer.alloc(offset - start);
+  if (buf.length) fs.readSync(fd, buf, 0, buf.length, start);
+  return buf.toString('latin1');
+}
+
 export async function serve({ port = 4477, host = '127.0.0.1', open = false, quiet = false } = {}) {
   const token = process.env.QUEUEBOX_TOKEN || '';
   if (!isLoopbackBind(host) && !token) {
@@ -56,7 +106,9 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
   let events = [];
   let ends = [];
   let lineEnd = 0;
+  let lineMark = '';
   const clients = new Set();
+  const maxSseClients = Math.max(1, Number(process.env.QUEUEBOX_MAX_SSE) || 100);
   const timers = [];
   const closers = [];
   const every = (fn, ms) => {
@@ -65,9 +117,25 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
     timers.push(t);
   };
 
-  const send = (res, type, data, id) => res.write(`${id === undefined ? '' : `id: ${id}\n`}event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+  const dropClient = (res) => {
+    clients.delete(res);
+    if (!res.destroyed) res.destroy();
+  };
+  const send = (res, type, data, id) => {
+    if (res.writableEnded || res.destroyed) {
+      clients.delete(res);
+      return false;
+    }
+    try {
+      res.write(`${id === undefined ? '' : `id: ${id}\n`}event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+      return true;
+    } catch {
+      dropClient(res);
+      return false;
+    }
+  };
   const broadcast = (type, data, id) => {
-    for (const res of clients) send(res, type, data, id);
+    for (const res of [...clients]) send(res, type, data, id);
   };
 
   // Reads the log from byte `from` to its last whole line: the events, each one's end offset, and where it stopped.
@@ -76,11 +144,11 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
     try {
       fd = fs.openSync(store.eventsPath, 'r');
     } catch {
-      return { list: [], at: [], end: from };
+      return { list: [], at: [], end: from, mark: from === 0 ? '' : lineMark };
     }
     try {
       const total = fs.fstatSync(fd).size;
-      if (total <= from) return { list: [], at: [], end: from };
+      if (total <= from) return { list: [], at: [], end: from, mark: readMark(fd, from) };
       const buf = Buffer.alloc(total - from);
       fs.readSync(fd, buf, 0, buf.length, from);
       const stop = buf.lastIndexOf(10) + 1;
@@ -95,7 +163,8 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
         }
         pos = nl + 1;
       }
-      return { list, at, end: from + stop };
+      const end = from + stop;
+      return { list, at, end, mark: readMark(fd, end) };
     } finally {
       fs.closeSync(fd);
     }
@@ -106,24 +175,63 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
     events = r.list;
     ends = r.at;
     lineEnd = r.end;
+    lineMark = r.mark;
   }
   reload();
 
   function poll() {
-    const now = size(store.eventsPath);
-    if (now < lineEnd) {
+    let fd;
+    try {
+      fd = fs.openSync(store.eventsPath, 'r');
+    } catch {
+      if (lineEnd > 0) {
+        events = [];
+        ends = [];
+        lineEnd = 0;
+        lineMark = '';
+        broadcast('reset', { events }, 0);
+      }
+      return;
+    }
+    let resetNeeded = false;
+    let appended = null;
+    try {
+      const total = fs.fstatSync(fd).size;
+      if (total < lineEnd || (lineEnd > 0 && readMark(fd, lineEnd) !== lineMark)) {
+        resetNeeded = true;
+      } else if (total > lineEnd) {
+        const buf = Buffer.alloc(total - lineEnd);
+        fs.readSync(fd, buf, 0, buf.length, lineEnd);
+        const stop = buf.lastIndexOf(10) + 1;
+        if (stop > 0) {
+          const list = [];
+          const at = [];
+          for (let pos = 0; pos < stop; ) {
+            const nl = buf.indexOf(10, pos);
+            const [e] = parseLines(buf, pos, nl);
+            if (e) {
+              list.push(e);
+              at.push(lineEnd + nl + 1);
+            }
+            pos = nl + 1;
+          }
+          lineEnd += stop;
+          lineMark = readMark(fd, lineEnd);
+          appended = { list, at };
+        }
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (resetNeeded) {
       reload();
       broadcast('reset', { events }, lineEnd);
       return;
     }
-    if (now === lineEnd) return;
-    const r = readFrom(lineEnd);
-    if (r.end === lineEnd) return;
-    lineEnd = r.end;
-    if (r.list.length) {
-      events.push(...r.list);
-      ends.push(...r.at);
-      broadcast('events', r.list, lineEnd);
+    if (appended?.list.length) {
+      events.push(...appended.list);
+      ends.push(...appended.at);
+      broadcast('events', appended.list, lineEnd);
     }
   }
 
@@ -182,7 +290,33 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
   // per block), or the once-per-idle-stretch planning nudge. Each wake is logged. The Nudge switch
   // (board.nudgeIdle) turns it off; so does QUEUEBOX=off or QUEUEBOX_WAKE=off for the server.
   // Rebuilt from the log, so a restart doesn't nudge every idle agent again (B29).
-  const wakeMemory = memoryFromLog(store.readEvents());
+  const wakeMemory = memoryFromLog(events);
+  // Appends pre-checked events directly while the caller already holds `store.withLockAsync`.
+  function appendEventsUnderLock(evs, fresh, now) {
+    for (const e of evs) {
+      const why = checkEvent(fresh, e, now);
+      if (why) throw Object.assign(new Error(why), { refused: true });
+    }
+    if (!evs.length) return;
+    let needsNl = false;
+    try {
+      const fd = fs.openSync(store.eventsPath, 'r');
+      try {
+        const total = fs.fstatSync(fd).size;
+        if (total > 0) {
+          const b = Buffer.alloc(1);
+          fs.readSync(fd, b, 0, 1, total - 1);
+          needsNl = b[0] !== 10;
+        }
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch {
+      needsNl = false;
+    }
+    const text = (needsNl ? '\n' : '') + evs.map((e) => JSON.stringify(e)).join('\n') + '\n';
+    fs.appendFileSync(store.eventsPath, text);
+  }
   // One wake: reserve its queued block first (under the lock; someone faster means it wakes only for the rest),
   // wake the session, log it. Returns the note's text, or null when nothing was left to wake it for.
   async function runWake(plan) {
@@ -190,11 +324,21 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
       try {
         // An item with no block (B31) is given, not reserved with a block.
         if (!plan.claim.block) {
-          const gone = plan.claim.take.find((item) => !store.state().items[item]?.queued);
-          if (gone) throw Object.assign(new Error(`${gone} was taken meanwhile`), { refused: true });
-          store.commit(plan.claim.take.map((item) => makeEvent(store.state(), 'item.update', HUMAN, { item, assignee: plan.agent, status: 'doing', note: 'taken from the queue' })));
+          await store.withLockAsync(() => {
+            const fresh = store.state();
+            const gone = plan.claim.take.find((item) => !fresh.items[item]?.queued);
+            if (gone) throw Object.assign(new Error(`${gone} was taken meanwhile`), { refused: true });
+            const now = Date.now();
+            const evs = plan.claim.take.map((item) =>
+              makeEvent(fresh, 'item.update', HUMAN, { item, assignee: plan.agent, status: 'doing', note: 'taken from the queue' }, now),
+            );
+            appendEventsUnderLock(evs, fresh, now);
+          });
+        } else {
+          await store.commitAsync([
+            makeEvent(store.state(), 'block.reserve', HUMAN, { block: plan.claim.block, agent: plan.agent, intent: plan.claim.intent, take: plan.claim.take || [] }),
+          ]);
         }
-        else store.commit([makeEvent(store.state(), 'block.reserve', HUMAN, { block: plan.claim.block, agent: plan.agent, intent: plan.claim.intent, take: plan.claim.take || [] })]);
       } catch (err) {
         if (!err.refused) throw err;
         plan.reasons = plan.reasons.filter((r) => r.kind !== 'queue');
@@ -213,7 +357,7 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
     const name = store.state().agents[plan.agent]?.name || plan.agent;
     const why = plan.reasons.map((r) => ({ inbox: 'messages', given: 'items given', lined: 'its lined-up work', blocks: 'blocks given', queue: `queued ${plan.claim?.take?.[0] || plan.claim?.block}`, nudge: 'planning', person: 'the person asked' })[r.kind]).join(', ');
     const text = failed ? `Couldn't wake ${name} (${why}): ${failed}` : `Woke ${name}: ${why}.`;
-    store.commit([makeEvent(store.state(), 'note', HUMAN, { text, wake: { agent: plan.agent, session: plan.session.id, why: plan.reasons.map((r) => r.kind), ok: !failed } })]);
+    await store.commitAsync([makeEvent(store.state(), 'note', HUMAN, { text, wake: { agent: plan.agent, session: plan.session.id, why: plan.reasons.map((r) => r.kind), ok: !failed } })]);
     poll();
     return { text, ok: !failed };
   }
@@ -260,21 +404,46 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
   // within the model's guards, as the person, one suggestion per commit so a later one sees what an earlier one
   // moved. The agents given work are woken like any assignment.
   const applyRefused = new Set();
-  function autoApply() {
-    if (board.autoApply !== true) return;
-    for (;;) {
-      const st = store.state();
-      const sug = Object.values(st.items).find((it) => it.kind === 'suggestion' && it.status === 'open' && !applyRefused.has(it.id) && autoApplyEvents(st, it.id));
-      if (!sug) return;
-      try {
-        const evs = autoApplyEvents(st, sug.id, Date.now());
-        store.commit(evs.map(({ type, ...payload }) => makeEvent(st, type, HUMAN, payload)));
-        poll();
-      } catch (err) {
-        // Refused (a block taken meanwhile, say): it stays a suggestion for the person, and the board says why once.
-        applyRefused.add(sug.id);
-        broadcast('problem', { message: `Couldn't apply ${sug.id}: ${err.message}. It stays a suggestion for you.` });
+  let applying = false;
+  let lastAutoApplyEnd = -1;
+  let lastAutoApplyMark = '';
+  let lastAutoApplyBoard = null;
+  async function autoApply() {
+    if (applying || board.autoApply !== true) return;
+    if (lineEnd === lastAutoApplyEnd && lineMark === lastAutoApplyMark && board === lastAutoApplyBoard) return;
+    applying = true;
+    try {
+      for (;;) {
+        const st = store.state();
+        const now = Date.now();
+        let sug = null;
+        let evs = null;
+        for (const it of Object.values(st.items)) {
+          if (it.kind !== 'suggestion' || it.status !== 'open' || applyRefused.has(it.id)) continue;
+          const planned = autoApplyEvents(st, it.id, now);
+          if (planned) {
+            sug = it;
+            evs = planned;
+            break;
+          }
+        }
+        if (!sug) {
+          lastAutoApplyEnd = lineEnd;
+          lastAutoApplyMark = lineMark;
+          lastAutoApplyBoard = board;
+          return;
+        }
+        try {
+          await store.commitAsync(evs.map(({ type, ...payload }) => makeEvent(st, type, HUMAN, payload, now)), now);
+          poll();
+        } catch (err) {
+          // Refused (a block taken meanwhile, say): it stays a suggestion for the person, and the board says why once.
+          applyRefused.add(sug.id);
+          broadcast('problem', { message: `Couldn't apply ${sug.id}: ${err.message}. It stays a suggestion for you.` });
+        }
       }
+    } finally {
+      applying = false;
     }
   }
   every(autoApply, 2000);
@@ -300,19 +469,33 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
   }, Number(process.env.QUEUEBOX_VERSION_MS) || 1000);
 
   const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://localhost');
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
     try {
+      let url;
+      try {
+        url = new URL(req.url, 'http://localhost');
+      } catch {
+        return json(res, 400, { error: 'Malformed URL.' });
+      }
       if (!token && !isLoopbackHostHeader(req.headers.host)) {
         res.writeHead(403, { 'content-type': 'text/plain' });
         return res.end('This board answers only on localhost. Set QUEUEBOX_TOKEN to serve it to other machines.');
       }
       if (url.pathname.startsWith('/api/')) {
-        if (token && req.headers.authorization !== `Bearer ${token}` && url.searchParams.get('token') !== token) return json(res, 401, { error: 'This board needs its token.' });
+        const isHealth = req.method === 'GET' && url.pathname === '/api/health';
+        if (isHealth && (!token || isLoopbackRemote(req.socket?.remoteAddress) || hasValidToken(req, url, token))) {
+          return json(res, 200, { ok: true, board: board.name, boardDir: store.boardDir });
+        }
+        if (token && !hasValidToken(req, url, token)) return json(res, 401, { error: 'This board needs its token.' });
         return await api(req, res, url);
       }
       return serveStatic(res, url.pathname);
     } catch (err) {
-      json(res, 500, { error: err.message });
+      if (res.headersSent) {
+        if (!res.writableEnded) res.end();
+        return undefined;
+      }
+      return json(res, 500, { error: err.message });
     }
   });
 
@@ -325,6 +508,7 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
     }
     if (req.method === 'GET' && url.pathname === '/api/worktrees') return json(res, 200, worktrees || { base: '', at: 0, list: [] });
     if (req.method === 'GET' && url.pathname === '/api/stream') {
+      if (clients.size >= maxSseClients) return json(res, 503, { error: 'Too many event streams.' });
       poll();
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
       send(res, 'hello', { count: events.length });
@@ -341,6 +525,8 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
       }
       if (worktrees) send(res, 'worktrees', worktrees);
       clients.add(res);
+      res.on('error', () => dropClient(res));
+      res.on('close', () => clients.delete(res));
       req.on('close', () => clients.delete(res));
       return undefined;
     }
@@ -348,12 +534,9 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
       // A custom header keeps other sites' pages from posting here: a cross-origin request
       // carrying it needs a preflight this server never answers.
       if (req.headers['x-queuebox'] !== '1') return json(res, 403, { error: 'Send the x-queuebox: 1 header.' });
-      let body;
-      try {
-        body = JSON.parse((await readBody(req)) || '{}');
-      } catch {
-        return json(res, 400, { error: 'The body is not JSON.' });
-      }
+      const parsed = await readJsonBody(req, res, { error: 'The body is not JSON.' });
+      if (!parsed.ok) return undefined;
+      const body = parsed.value;
       if (!Array.isArray(body?.events)) return json(res, 400, { error: 'Send { "events": [...] }.' });
       const state = store.state();
       const now = Date.now();
@@ -368,7 +551,7 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
         return e;
       });
       try {
-        const { events: accepted } = store.commit(prepared, now);
+        const { events: accepted } = await store.commitAsync(prepared, now);
         poll();
         return json(res, 200, { accepted });
       } catch (err) {
@@ -379,17 +562,14 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
     // as core/board-ops.js takes it. The new board goes out on the stream at once rather than on the file poll.
     if (req.method === 'POST' && url.pathname === '/api/board') {
       if (req.headers['x-queuebox'] !== '1') return json(res, 403, { error: 'Send the x-queuebox: 1 header.' });
-      let op;
-      try {
-        op = JSON.parse((await readBody(req)) || '{}');
-      } catch {
-        return json(res, 400, { ok: false, code: 'invalid', message: 'The body is not JSON.' });
-      }
+      const parsed = await readJsonBody(req, res, { ok: false, code: 'invalid', message: 'The body is not JSON.' });
+      if (!parsed.ok) return undefined;
+      const op = parsed.value;
       if (!op || typeof op !== 'object' || Array.isArray(op)) return json(res, 400, { ok: false, code: 'invalid', message: 'Send { "op": "...", ... }.' });
       const { by, ...change } = op;
       if (by !== undefined && by !== HUMAN) return json(res, 403, { ok: false, code: 'human', message: 'Only the human reshapes the board from the page; agents use `qb board`.' });
       try {
-        store.writeBoard(change, HUMAN);
+        await store.writeBoardAsync(change, HUMAN);
       } catch (err) {
         if (!err.refused) throw err;
         return json(res, err.code === 'invalid' || err.code === 'unknown' ? 400 : 409, { ok: false, code: err.code, message: err.message });
@@ -402,12 +582,9 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
     // it (its messages, its next queued work), else asked to look at the board. A session in a terminal can't be.
     if (req.method === 'POST' && url.pathname === '/api/wake') {
       if (req.headers['x-queuebox'] !== '1') return json(res, 403, { error: 'Send the x-queuebox: 1 header.' });
-      let body;
-      try {
-        body = JSON.parse((await readBody(req)) || '{}');
-      } catch {
-        return json(res, 400, { ok: false, message: 'The body is not JSON.' });
-      }
+      const parsed = await readJsonBody(req, res, { ok: false, message: 'The body is not JSON.' });
+      if (!parsed.ok) return undefined;
+      const body = parsed.value;
       if (body?.by !== undefined && body.by !== HUMAN) return json(res, 403, { ok: false, message: 'Only the person wakes agents.' });
       const st = store.state();
       const agent = st.agents[body?.agent];
@@ -418,6 +595,7 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
       const p = presence(st, agent.id, Date.now());
       if (session.kind === 'pty' ? p === 'working' : session.status !== 'idle') return json(res, 409, { ok: false, message: `${agent.name} is working already.` });
       const [plan] = planWakes(st, [session], Date.now(), { woken: new Map(), nudged: new Set(wakeMemory.nudged) }, { cli: path.join(HERE, 'qb'), settleMs: 0, force: true });
+      if (!plan) return json(res, 409, { ok: false, message: `${agent.name} cannot be woken right now.` });
       const done = await runWake(plan);
       if (!done) return json(res, 409, { ok: false, message: `Someone took ${agent.name}'s queued work first; nothing to wake it for.` });
       return json(res, done.ok ? 200 : 502, { ok: done.ok, message: done.text });
@@ -427,12 +605,9 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
     // must be one of this repository's. Each start is logged on the board.
     if (req.method === 'POST' && url.pathname === '/api/launch') {
       if (req.headers['x-queuebox'] !== '1') return json(res, 403, { error: 'Send the x-queuebox: 1 header.' });
-      let body;
-      try {
-        body = JSON.parse((await readBody(req)) || '{}');
-      } catch {
-        return json(res, 400, { ok: false, message: 'The body is not JSON.' });
-      }
+      const parsed = await readJsonBody(req, res, { ok: false, message: 'The body is not JSON.' });
+      if (!parsed.ok) return undefined;
+      const body = parsed.value;
       if (body?.by !== undefined && body.by !== HUMAN) return json(res, 403, { ok: false, message: 'Only the person starts agents.' });
       if (body?.op !== 'start') return json(res, 400, { ok: false, message: 'Launches are { op: "start", worktree }.' });
       const snap = worktrees || (await worktreeSnapshot(store.root, { base: board.base }));
@@ -446,7 +621,7 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
         return json(res, 502, { ok: false, message: err.message });
       }
       const text = `Started an agent in ${wt.name} to take the next queued work${started.id ? ` (\`claude attach ${started.id}\` opens it)` : ''}.`;
-      store.commit([makeEvent(store.state(), 'note', HUMAN, { text, launch: { how: 'start', worktree: wt.name, id: started.id, name } })]);
+      await store.commitAsync([makeEvent(store.state(), 'note', HUMAN, { text, launch: { how: 'start', worktree: wt.name, id: started.id, name } })]);
       poll();
       return json(res, 200, { ok: true, id: started.id, name, worktree: wt.name, message: text });
     }
@@ -459,15 +634,55 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
       res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store' });
       return res.end(pageHtml(html));
     }
-    const rel = decodeURIComponent(pathname).replace(/^\/+/, '');
-    const top = rel.split('/')[0];
-    const file = path.resolve(HERE, rel);
-    if (!STATIC_ROOTS.includes(top) || !file.startsWith(HERE + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+    let decoded;
+    try {
+      decoded = decodeURIComponent(pathname);
+    } catch {
+      res.writeHead(400, { 'content-type': 'text/plain' });
+      return res.end('Bad request');
+    }
+    if (decoded.includes('\0')) {
+      res.writeHead(400, { 'content-type': 'text/plain' });
+      return res.end('Bad request');
+    }
+    const rel = decoded.replace(/^\/+/, '');
+    const segments = rel.split(/[\\/]/);
+    const top = segments[0];
+    if (!STATIC_ROOTS.includes(top) || segments.includes('..') || rel.includes('\\')) {
       res.writeHead(404, { 'content-type': 'text/plain' });
       return res.end('Not found');
     }
-    res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
-    fs.createReadStream(file).pipe(res);
+    const rootDir = STATIC_ROOT_DIRS.get(top) || path.resolve(HERE, top);
+    const candidate = path.resolve(HERE, rel);
+    if (!candidate.startsWith(rootDir + path.sep)) {
+      res.writeHead(404, { 'content-type': 'text/plain' });
+      return res.end('Not found');
+    }
+    let real;
+    let st;
+    try {
+      real = fs.realpathSync(candidate);
+      st = fs.statSync(real);
+    } catch {
+      res.writeHead(404, { 'content-type': 'text/plain' });
+      return res.end('Not found');
+    }
+    if (!real.startsWith(rootDir + path.sep) || !st.isFile()) {
+      res.writeHead(404, { 'content-type': 'text/plain' });
+      return res.end('Not found');
+    }
+    const stream = fs.createReadStream(real);
+    stream.on('error', () => {
+      if (!res.headersSent) {
+        res.writeHead(500, { 'content-type': 'text/plain' });
+        res.end('Internal server error');
+      } else {
+        res.destroy();
+      }
+    });
+    res.on('close', () => stream.destroy());
+    res.writeHead(200, { 'content-type': MIME[path.extname(real)] || 'application/octet-stream', 'cache-control': 'no-store' });
+    stream.pipe(res);
     return undefined;
   }
 
@@ -512,7 +727,7 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
         if (await landed(store.root, m.commit, board.base)) fresh.push(makeEvent(state, 'merge.landed', SYSTEM, { worktree: m.worktree, commit: m.commit }, now));
       }
       // The file times move forward only once what they showed is in the log; a write that fails is seen again.
-      if (commitEach(fresh, now)) seen = next;
+      if (await commitEach(fresh, now)) seen = next;
       else seen = new Map([...next].map(([k, v]) => [k, changes.some((c) => c.wt.path === k) ? seen.get(k) : v]).filter(([, v]) => v));
       // Each changed file's agent (T61): alone in its worktree it is that agent's. In a shared checkout, the one here
       // who last edited it (its own recent edits, then the block's), else the one here who has its block reserved,
@@ -531,15 +746,15 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
   }
   // Commits the batch, or, if the rules refuse part of it, each event the rules accept. False when the log
   // couldn't be written at all.
-  function commitEach(list, now) {
+  async function commitEach(list, now) {
     if (!list.length) return true;
     try {
-      store.commit(list, now);
+      await store.commitAsync(list, now);
     } catch (err) {
       if (!err.refused) return false;
       for (const e of list) {
         try {
-          store.commit([e], now);
+          await store.commitAsync([e], now);
         } catch (one) {
           if (!one.refused) return false;
         }
@@ -558,8 +773,15 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
   server.close = (cb) => {
     for (const t of timers) clearInterval(t);
     clearTimeout(pending);
+    clearTimeout(versionTimer);
     for (const c of closers) c();
-    for (const res of clients) res.end();
+    for (const res of [...clients]) {
+      try {
+        res.end();
+      } catch {
+        // Ignore errors while closing client streams.
+      }
+    }
     clients.clear();
     try {
       forgetServer(store.boardDir, process.pid);
@@ -623,29 +845,74 @@ export async function gitEdits(seen, list, { mtime = mtimeOf, headDiff = changed
   return { next, changes };
 }
 
-function size(file) {
-  try {
-    return fs.statSync(file).size;
-  } catch {
-    return 0;
-  }
-}
-
 function json(res, status, body, headers = {}) {
+  if (res.headersSent) {
+    if (!res.writableEnded) res.end();
+    return;
+  }
   res.writeHead(status, { 'content-type': MIME['.json'], 'cache-control': 'no-store', ...headers });
   res.end(JSON.stringify(body));
 }
 
-function readBody(req) {
+function readBody(req, limit = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
-    let data = '';
-    req.on('data', (c) => {
-      data += c;
-      if (data.length > 1e6) reject(new Error('Body too large.'));
+    const declared = Number(req.headers['content-length']);
+    if (Number.isFinite(declared) && declared > limit) {
+      req.pause();
+      return reject(Object.assign(new Error('Body too large.'), { status: 413 }));
+    }
+    const chunks = [];
+    let bytes = 0;
+    let settled = false;
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+    req.on('data', (chunk) => {
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      bytes += buf.length;
+      if (bytes > limit) {
+        req.pause();
+        fail(Object.assign(new Error('Body too large.'), { status: 413 }));
+        return;
+      }
+      chunks.push(buf);
     });
-    req.on('end', () => resolve(data));
-    req.on('error', reject);
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks, bytes).toString('utf8'));
+    });
+    req.on('error', fail);
+    req.on('aborted', () => fail(Object.assign(new Error('Request aborted.'), { status: 400 })));
   });
+}
+
+async function readJsonBody(req, res, invalidBody) {
+  let raw;
+  try {
+    raw = await readBody(req);
+  } catch (err) {
+    if (err.status === 413) {
+      if (!res.headersSent) {
+        res.writeHead(413, { 'content-type': MIME['.json'], 'cache-control': 'no-store', connection: 'close' });
+        res.end(JSON.stringify({ error: 'Body too large.' }), () => req.destroy());
+      } else {
+        req.destroy();
+      }
+      return { ok: false };
+    }
+    json(res, err.status || 400, invalidBody);
+    return { ok: false };
+  }
+  try {
+    return { ok: true, value: JSON.parse(raw || '{}') };
+  } catch {
+    json(res, 400, invalidBody);
+    return { ok: false };
+  }
 }
 
 export function openBrowser(url) {

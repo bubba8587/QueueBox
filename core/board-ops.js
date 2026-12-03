@@ -5,7 +5,7 @@
 // Districts stay a flat list; a district nested in another names it as `parent`. A refusal is thrown as
 // `{ code, message }`: `held`, `queued` or `frozen` (an affected block is busy), `unknown`, `invalid`, `cycle`.
 
-import { compileIndex, blockForPath } from './glob.js';
+import { compileIndex, blockForPath, expandBraces } from './glob.js';
 import { HUMAN, validId, agentName } from './model.js';
 
 export const BOARD_OPS = ['split', 'dissolve', 'join', 'move', 'rename', 'layout', 'settings'];
@@ -333,6 +333,13 @@ export function validateBoard(b) {
     if (typeof x.name !== 'string' || !x.name.trim()) refuse('invalid', `Block ${x.id} needs a name.`);
     if (!districts.has(x.district)) refuse('unknown', `Block ${x.id} sits in ${x.district}, which isn't a district.`);
     if (!Array.isArray(x.paths) || !x.paths.length || x.paths.some((p) => typeof p !== 'string' || !p.trim())) refuse('invalid', `Block ${x.id} needs paths.`);
+    for (const p of x.paths) {
+      try {
+        expandBraces(p);
+      } catch (err) {
+        refuse('invalid', err.message);
+      }
+    }
   }
   if (b.layout !== undefined && b.layout !== null) {
     if (typeof b.layout !== 'object') refuse('invalid', 'The layout is an object.');
@@ -386,7 +393,15 @@ function cleanName(name) {
 }
 function cleanPaths(paths, name) {
   if (!Array.isArray(paths) || !paths.length || paths.some((p) => typeof p !== 'string' || !p.trim())) refuse('invalid', `${name || 'Each part'} needs paths.`);
-  return paths.map((p) => p.trim());
+  const out = paths.map((p) => p.trim());
+  for (const p of out) {
+    try {
+      expandBraces(p);
+    } catch (err) {
+      refuse('invalid', err.message);
+    }
+  }
+  return out;
 }
 function commonDir(files) {
   const dirs = files.map((f) => f.split('/').slice(0, -1));

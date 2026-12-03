@@ -1,6 +1,7 @@
 // Wires the QueueBox hooks into a project's .claude/settings.local.json (per machine, ignored by
 // git), or takes them out. Entries are recognized by the script path, so install is idempotent.
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,11 +20,15 @@ const EVENTS = {
   SessionEnd: null,
 };
 
+export function shellQuote(s) {
+  return `'${String(s).replace(/'/g, `'\\''`)}'`;
+}
+
 // QueueBox lives outside the host repository, so the hook names its script by absolute path: a path relative to
 // the project would break in a worktree, which sits at a different depth.
-export function hookConfig() {
-  const command = `node "${SCRIPT.split(path.sep).join('/')}"`;
-  const hooks = {};
+export function hookConfig(scriptPath = SCRIPT) {
+  const command = `node ${shellQuote(scriptPath.split(path.sep).join('/'))}`;
+  const hooks = Object.create(null);
   for (const [event, matcher] of Object.entries(EVENTS)) {
     hooks[event] = [{ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command, timeout: 10 }] }];
   }
@@ -33,15 +38,20 @@ export function hookConfig() {
 // Ours is this very script, by its absolute path, or one by either name of the tool: the folder isn't renamed with
 // it, so matching a name alone installed a fresh copy on every run (B18).
 const SCRIPT_POSIX = SCRIPT.split(path.sep).join('/');
-const ours = (entry) => (entry.hooks || []).some((x) => {
-  const cmd = String(x.command || '');
-  return cmd.includes(SCRIPT_POSIX) || /(blockmap|queuebox)\/hooks\/claude-code\.js/.test(cmd);
-});
+const SCRIPT_QUOTED = shellQuote(SCRIPT_POSIX);
+const ours = (entry) => {
+  if (!entry || typeof entry !== 'object' || !Array.isArray(entry.hooks)) return false;
+  return entry.hooks.some((x) => {
+    if (!x || typeof x !== 'object') return false;
+    const cmd = String(x.command || '');
+    return cmd.includes(SCRIPT_POSIX) || cmd.includes(SCRIPT_QUOTED) || /(blockmap|queuebox)\/hooks\/claude-code\.js/i.test(cmd);
+  });
+};
 
 export function hooksInstalled(root) {
   try {
     const hooks = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'settings.local.json'), 'utf8')).hooks || {};
-    return Object.keys(EVENTS).every((e) => (hooks[e] || []).some(ours));
+    return Object.keys(EVENTS).every((e) => Object.hasOwn(hooks, e) && Array.isArray(hooks[e]) && hooks[e].some(ours));
   } catch {
     return false;
   }
@@ -53,23 +63,65 @@ export function installHooks(root, action = 'print') {
   if (action === 'print') {
     return { message: `Add this to .claude/settings.local.json (or run \`qb hooks install\`):\n${JSON.stringify(config, null, 2)}`, config };
   }
+  if (action !== 'install' && action !== 'uninstall') {
+    throw new Error(`Unknown hook action: ${action}`);
+  }
+  const rel = path.relative(root, file);
   let settings = {};
   try {
-    settings = JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    // No local settings yet.
+    const raw = fs.readFileSync(file, 'utf8');
+    settings = JSON.parse(raw);
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+      throw new Error(`${rel} must contain a JSON object.`);
+    }
+  } catch (err) {
+    if (err.code !== 'ENOENT') {
+      throw new Error(`Could not read ${rel}: ${err.message}. Fix the file before running \`qb hooks ${action}\`.`);
+    }
   }
-  settings.hooks ||= {};
+  if (settings.hooks !== undefined) {
+    if (!settings.hooks || typeof settings.hooks !== 'object' || Array.isArray(settings.hooks)) {
+      throw new Error(`Invalid hooks shape in ${rel}: "hooks" must be a JSON object.`);
+    }
+    for (const [ev, entries] of Object.entries(settings.hooks)) {
+      if (!Array.isArray(entries)) {
+        throw new Error(`Invalid hooks shape in ${rel}: "hooks.${ev}" must be an array.`);
+      }
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          throw new Error(`Invalid hooks shape in ${rel}: "hooks.${ev}[${i}]" must be a JSON object.`);
+        }
+        if (entry.hooks !== undefined && !Array.isArray(entry.hooks)) {
+          throw new Error(`Invalid hooks shape in ${rel}: "hooks.${ev}[${i}].hooks" must be an array.`);
+        }
+      }
+    }
+  }
+  const existingHooks = settings.hooks || Object.create(null);
+  const nextHooks = Object.create(null);
   // Every event, not only the ones listed now: an event QueueBox stopped using must not keep calling it.
-  for (const event of new Set([...Object.keys(settings.hooks), ...Object.keys(EVENTS)])) {
-    const kept = (settings.hooks[event] || []).filter((e) => !ours(e));
-    if (action === 'install' && config.hooks[event]) kept.push(...config.hooks[event]);
-    if (kept.length) settings.hooks[event] = kept;
-    else delete settings.hooks[event];
+  for (const event of new Set([...Object.keys(existingHooks), ...Object.keys(EVENTS)])) {
+    const existing = Object.hasOwn(existingHooks, event) ? existingHooks[event] : [];
+    const kept = existing.filter((e) => !ours(e));
+    if (action === 'install' && Object.hasOwn(config.hooks, event)) kept.push(...config.hooks[event]);
+    if (kept.length) nextHooks[event] = kept;
   }
-  if (!Object.keys(settings.hooks).length) delete settings.hooks;
+  if (Object.keys(nextHooks).length) settings.hooks = nextHooks;
+  else delete settings.hooks;
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`);
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(tmp, `${JSON.stringify(settings, null, 2)}\n`);
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      // Best-effort cleanup.
+    }
+    throw err;
+  }
   return {
     message:
       action === 'install'

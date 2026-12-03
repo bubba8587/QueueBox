@@ -42,12 +42,13 @@ export function startPrompt(cli) {
 export function startSession({ cwd, name, cli, claude = findClaude(), timeoutMs = 30_000 }) {
   return new Promise((resolve, reject) => {
     if (!claude) return reject(new Error('Claude Code (`claude`) isn\'t on the server\'s PATH, so the board can\'t start a session.'));
-    execFile(claude, ['--bg', '--name', name, startPrompt(cli)], { cwd, timeout: timeoutMs, env: { ...process.env, QUEUEBOX: '' } }, (err, stdout, stderr) => {
+    const safeName = String(name || 'queuebox').replace(/^-+/, '') || 'queuebox';
+    execFile(claude, ['--bg', '--name', safeName, '--', startPrompt(cli)], { cwd, timeout: timeoutMs, env: { ...process.env, QUEUEBOX: '' } }, (err, stdout, stderr) => {
       const output = `${stdout || ''}${stderr || ''}`.trim();
       if (err) return reject(new Error(`\`claude --bg\` failed: ${output.split('\n').pop() || err.message}`));
       // It prints the short id `claude attach` takes; keep the last word that looks like one.
       const id = (output.match(/\b[0-9a-f]{6,}\b/gi) || []).pop() || '';
-      resolve({ id, name, output });
+      resolve({ id, name: safeName, output });
     });
   });
 }
@@ -85,29 +86,66 @@ export function wakeSession(session, prompt, { claude = findClaude(), timeoutMs 
     });
   });
   if (!claude) return Promise.reject(new Error('Claude Code (`claude`) isn\'t on the server\'s PATH.'));
-  return run(['stop', session.id]).then(() => run(['--bg', '--resume', session.sessionId, prompt]));
+  const stopId = String(session.id || '');
+  const resumeId = String(session.sessionId || '');
+  if (!stopId || stopId.startsWith('-') || !resumeId || resumeId.startsWith('-')) {
+    return Promise.reject(new Error('Invalid session identifier.'));
+  }
+  return run(['stop', stopId]).then(() => run(['--bg', '--resume', resumeId, '--', prompt]));
+}
+
+const MAX_PTY_PROMPT = 4096;
+
+// Collapse whitespace/newlines, strip all C0/C1 control characters (including \r, \x03, \x04, \x1a, \x1b), and cap length.
+export function sanitizePtyText(text, maxLength = MAX_PTY_PROMPT) {
+  return String(text)
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\x00-\x1f\x7f-\x9f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLength);
 }
 
 // Waking an agent `qb run` put in a terminal QueueBox owns (any agent CLI): the prompt is typed into it as one line,
 // then Enter on its own a moment later, so the agent's input reads it as typing and the Enter as submitting.
-export function typeInto(sock, text, { enterAfterMs = 400, timeoutMs = 5000 } = {}) {
-  const line = String(text).replace(/\s*\n\s*/g, ' ').trim();
+export function typeInto(sock, text, { enterAfterMs = 400, timeoutMs = 5000, maxLength = MAX_PTY_PROMPT } = {}) {
+  const line = sanitizePtyText(text, maxLength);
   return new Promise((resolve, reject) => {
     const c = net.createConnection(sock);
+    let enterTimer = null;
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (enterTimer) {
+        clearTimeout(enterTimer);
+        enterTimer = null;
+      }
+    };
+    const done = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      fn(val);
+    };
     const timer = setTimeout(() => {
       c.destroy();
-      reject(new Error('the terminal did not answer'));
+      done(reject, new Error('the terminal did not answer'));
     }, timeoutMs);
     c.on('error', (err) => {
-      clearTimeout(timer);
-      reject(new Error(err.code === 'ENOENT' || err.code === 'ECONNREFUSED' ? 'its terminal has closed' : err.message));
+      const closed = err.code === 'ENOENT' || err.code === 'ECONNREFUSED' || err.code === 'EPIPE' || err.code === 'ECONNRESET';
+      done(reject, new Error(closed ? 'its terminal has closed' : err.message));
+    });
+    c.on('close', () => {
+      if (!settled) done(reject, new Error('its terminal has closed'));
+      else cleanup();
     });
     c.on('connect', () => {
       c.write(line);
-      setTimeout(() => c.end('\r', () => {
-        clearTimeout(timer);
-        resolve();
-      }), enterAfterMs);
+      enterTimer = setTimeout(() => {
+        enterTimer = null;
+        if (settled || c.destroyed) return;
+        c.end('\r', () => done(resolve));
+      }, enterAfterMs);
     });
   });
 }

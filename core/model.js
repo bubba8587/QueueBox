@@ -7,6 +7,124 @@
 
 import { indexFor, blockForPath, normalizePath } from './glob.js';
 
+/**
+ * @typedef {object} Board
+ * @property {number} [schema]
+ * @property {string} name
+ * @property {{ name?: string }} [human]
+ * @property {number} [staleAfterMin]
+ * @property {string} [base]
+ * @property {Record<string, any>} [guard]
+ * @property {Array<{ id: string, name: string, parent?: string|null }>} [districts]
+ * @property {Record<string, any>|null} [layout]
+ * @property {boolean} [nudgeIdle]
+ * @property {number} [waitForContext]
+ * @property {boolean} [autoApply]
+ * @property {Array<{ id: string, name: string, district?: string, about?: string, paths?: string[], docs?: string[], keywords?: string[] }>} blocks
+ * @property {Item[]} [items]
+ * @property {Array<Record<string, any>>} [sources]
+ */
+
+/**
+ * @typedef {object} Item
+ * @property {string} id
+ * @property {string} [kind]
+ * @property {string} title
+ * @property {string|null} [block]
+ * @property {string} [status]
+ * @property {string|null} [assignee]
+ * @property {string} [detail]
+ * @property {string} [answer]
+ * @property {string} [source]
+ * @property {string} [by]
+ * @property {number} [createdAt]
+ * @property {{ pos: number, ts: number, by: string }|null} [queued]
+ * @property {Array<{ agent: string, item: string }>} [plan]
+ * @property {Array<{ ts: number, by: string, status: string, note: string }>} [history]
+ */
+
+/**
+ * @typedef {object} Agent
+ * @property {string} id
+ * @property {string} name
+ * @property {string} kind
+ * @property {string} worktree
+ * @property {string} pty
+ * @property {string} color
+ * @property {string} model
+ * @property {string} where
+ * @property {string} task
+ * @property {string} status
+ * @property {number} statusSince
+ * @property {string} doing
+ * @property {number} joinedAt
+ * @property {number} lastSeen
+ * @property {number} leftAt
+ * @property {string[]} held
+ * @property {string[]} watching
+ * @property {Array<Record<string, any>>} touches
+ * @property {Array<{ id: string, ts: number, from: string, text: string }>} inbox
+ * @property {string[]} asked
+ * @property {number} edits
+ * @property {number} added
+ * @property {number} removed
+ * @property {number} tests
+ * @property {{ ts: number, cmd: string }|null} lastRun
+ * @property {{ ok: boolean, ts: number, summary: string }|null} lastTest
+ * @property {{ tag: string, ts: number }|null} activity
+ * @property {Array<Record<string, any>>} subs
+ * @property {number} finishing
+ */
+
+/**
+ * @typedef {object} Event
+ * @property {string} [id]
+ * @property {number} ts
+ * @property {string} [by]
+ * @property {string} type
+ * @property {string|Record<string, any>} [agent]
+ * @property {string|null} [block]
+ * @property {string|Item} [item]
+ * @property {string|null} [assignee]
+ * @property {string} [status]
+ * @property {string} [title]
+ * @property {string} [detail]
+ * @property {string} [answer]
+ * @property {string} [note]
+ * @property {string} [text]
+ * @property {string} [worktree]
+ * @property {string} [branch]
+ * @property {string} [commit]
+ * @property {string[]} [files]
+ * @property {string[]} [blocks]
+ * @property {string[]} [ids]
+ */
+
+/**
+ * @typedef {object} State
+ * @property {Board} board
+ * @property {Array<Record<string, any>>} index
+ * @property {Record<string, Record<string, any>>} blocks
+ * @property {Record<string, Agent>} agents
+ * @property {Record<string, Item>} items
+ * @property {string[]} deleted
+ * @property {Record<string, number>} nextId
+ * @property {Map<string, Set<string>>} itemsByBlock
+ * @property {Map<string, Set<string>>} itemsByAssignee
+ * @property {Map<string, Set<string>>} openQuestionsByAgent
+ * @property {Map<string, Set<string>>} blockedItemsByAgent
+ * @property {Set<string>} queuedItems
+ * @property {Array<Record<string, any>>} trespass
+ * @property {Array<Record<string, any>>} notes
+ * @property {Record<string, Record<string, any>>} merges
+ * @property {number} mergeSeq
+ * @property {number} queueSeq
+ * @property {number} count
+ * @property {number} firstTs
+ * @property {number} lastTs
+ * @property {number} staleMs
+ */
+
 export const SCHEMA = 1;
 export const HUMAN = 'human';
 // The board itself, for what it observes rather than what anyone does (a merge it saw land in git).
@@ -89,12 +207,74 @@ export function eventId(now, rand = Math.random) {
 // ---------------------------------------------------------------------------------------------
 // State
 
+const ID_COUNTER = /^(.+?)(\d+)$/;
+
+function trackItemId(state, id) {
+  if (!state.nextId || typeof id !== 'string') return;
+  const m = ID_COUNTER.exec(id);
+  if (m) {
+    const prefix = m[1];
+    const num = Number(m[2]);
+    if (num > (state.nextId[prefix] || 0)) state.nextId[prefix] = num;
+  }
+}
+
+function mapAdd(map, key, val) {
+  if (!map || !key) return;
+  let set = map.get(key);
+  if (!set) {
+    set = new Set();
+    map.set(key, set);
+  }
+  set.add(val);
+}
+
+function mapDel(map, key, val) {
+  if (!map || !key) return;
+  const set = map.get(key);
+  if (set) {
+    set.delete(val);
+    if (set.size === 0) map.delete(key);
+  }
+}
+
+function indexItem(state, it) {
+  if (!it?.id) return;
+  trackItemId(state, it.id);
+  if (it.block) mapAdd(state.itemsByBlock, it.block, it.id);
+  if (it.assignee) mapAdd(state.itemsByAssignee, it.assignee, it.id);
+  if (it.kind === 'question' && it.status === 'open' && it.by) mapAdd(state.openQuestionsByAgent, it.by, it.id);
+  if (it.assignee && it.status === 'blocked' && it.kind !== 'suggestion') mapAdd(state.blockedItemsByAgent, it.assignee, it.id);
+  if (it.queued && it.status !== 'done' && it.status !== 'wontfix') state.queuedItems?.add(it.id);
+}
+
+function unindexItem(state, it) {
+  if (!it?.id) return;
+  if (it.block) mapDel(state.itemsByBlock, it.block, it.id);
+  if (it.assignee) mapDel(state.itemsByAssignee, it.assignee, it.id);
+  if (it.kind === 'question' && it.by) mapDel(state.openQuestionsByAgent, it.by, it.id);
+  if (it.assignee) mapDel(state.blockedItemsByAgent, it.assignee, it.id);
+  state.queuedItems?.delete(it.id);
+}
+
+function hasAssignedItem(state, agentId, pred) {
+  if (state.itemsByAssignee) {
+    const ids = state.itemsByAssignee.get(agentId);
+    if (!ids || !ids.size) return false;
+    for (const id of ids) {
+      const it = state.items[id];
+      if (it && it.assignee === agentId && pred(it)) return true;
+    }
+    return false;
+  }
+  return Object.values(state.items).some((it) => it.assignee === agentId && pred(it));
+}
+
 export function createState(board) {
   const blocks = Object.create(null);
   for (const b of board.blocks) blocks[b.id] = freshBlock(b.id);
   blocks[UNMAPPED] = freshBlock(UNMAPPED);
   const items = Object.create(null);
-  for (const it of board.items || []) items[it.id] = { status: 'open', source: 'import', history: [], ...it };
   const state = {
     board,
     index: indexFor(board.blocks),
@@ -103,6 +283,14 @@ export function createState(board) {
     items,
     // Ids of deleted items, so a new item never takes one back.
     deleted: [],
+    // High-water numeric suffix per item ID prefix for O(1) item ID generation.
+    nextId: Object.create(null),
+    // Secondary indexes kept in sync incrementally by apply().
+    itemsByBlock: new Map(),
+    itemsByAssignee: new Map(),
+    openQuestionsByAgent: new Map(),
+    blockedItemsByAgent: new Map(),
+    queuedItems: new Set(),
     trespass: [],
     notes: [],
     merges: Object.create(null),
@@ -113,6 +301,11 @@ export function createState(board) {
     lastTs: 0,
     staleMs: (board.staleAfterMin ?? 30) * 60_000,
   };
+  for (const it of board.items || []) {
+    const item = { status: 'open', source: 'import', history: [], ...it };
+    items[it.id] = item;
+    indexItem(state, item);
+  }
   ensureAgent(state, HUMAN, 0, { name: board.human?.name || 'You', kind: 'human' });
   return state;
 }
@@ -218,14 +411,30 @@ function foldable(e) {
   if (given(e.block) && !validId(e.block)) return false;
   if (given(e.worktree) && !validId(e.worktree)) return false;
   if (given(e.to) && e.to !== '*' && !validId(e.to)) return false;
+  if (given(e.assignee) && !validId(e.assignee)) return false;
   if ((e.type === 'item.update' || e.type === 'item.delete') && !validId(e.item)) return false;
   if (e.type === 'item.add' && given(e.item?.id) && !validId(e.item.id)) return false;
+  if (e.type === 'item.add' && given(e.item?.assignee) && !validId(e.item.assignee)) return false;
   return true;
 }
 
 // A block's queue summary for the page, from its whole-block entry and its queued items: null when it has none.
 function syncQueued(state, b) {
-  const items = Object.values(state.items).filter((it) => it.block === b.id && it.queued && it.status !== 'done' && it.status !== 'wontfix').sort((x, y) => x.queued.pos - y.queued.pos);
+  const items = [];
+  if (state.itemsByBlock) {
+    const ids = state.itemsByBlock.get(b.id);
+    if (ids) {
+      for (const id of ids) {
+        const it = state.items[id];
+        if (it && it.block === b.id && it.queued && it.status !== 'done' && it.status !== 'wontfix') items.push(it);
+      }
+    }
+  } else {
+    for (const it of Object.values(state.items)) {
+      if (it.block === b.id && it.queued && it.status !== 'done' && it.status !== 'wontfix') items.push(it);
+    }
+  }
+  items.sort((x, y) => x.queued.pos - y.queued.pos);
   if (!b.whole && !items.length) {
     b.queued = null;
     return;
@@ -241,10 +450,12 @@ function takeQueued(state, b, target, e, actor) {
   for (const iid of ids) {
     const it = state.items[iid];
     if (!it || it.block !== b.id || it.status === 'done' || it.status === 'wontfix') continue;
+    unindexItem(state, it);
     it.status = 'doing';
     it.assignee = target.id;
     it.queued = null;
     it.history.push({ ts: e.ts, by: actor, status: 'doing', note: `taken with ${b.id}` });
+    indexItem(state, it);
     if (target.id !== HUMAN) target.task = `${it.id}: ${it.title}`;
   }
   b.whole = null;
@@ -411,11 +622,13 @@ export function apply(state, e) {
       if (!e.block && e.item) {
         const it = state.items[e.item];
         if (it && !it.block && !it.queued) {
+          unindexItem(state, it);
           it.queued = { pos: ++state.queueSeq, ts: e.ts, by: actor };
           // Back on the queue it is the team's: nobody's, and open.
           it.assignee = null;
           if (it.status === 'doing' || it.status === 'blocked') it.status = 'open';
           it.history.push({ ts: e.ts, by: actor, status: it.status, note: 'queued' });
+          indexItem(state, it);
         }
         break;
       }
@@ -423,7 +636,15 @@ export function apply(state, e) {
       if (!b) break;
       if (e.item) {
         const it = state.items[e.item];
-        if (it && !it.queued) it.queued = { pos: ++state.queueSeq, ts: e.ts, by: actor };
+        if (it && !it.queued) {
+          unindexItem(state, it);
+          it.queued = { pos: ++state.queueSeq, ts: e.ts, by: actor };
+          // Back on the queue it is the team's: nobody's, and open.
+          if (it.assignee) it.assignee = null;
+          if (it.status === 'doing' || it.status === 'blocked') it.status = 'open';
+          it.history.push({ ts: e.ts, by: actor, status: it.status, note: 'queued' });
+          indexItem(state, it);
+        }
       } else if (!b.whole) b.whole = { ts: e.ts, note: e.note || '', pos: ++state.queueSeq, by: actor };
       else if (e.note) b.whole.note = e.note;
       syncQueued(state, b);
@@ -431,13 +652,19 @@ export function apply(state, e) {
     }
     case 'block.unqueue': {
       if (!e.block && e.item) {
-        if (state.items[e.item] && !state.items[e.item].block) state.items[e.item].queued = null;
+        if (state.items[e.item] && !state.items[e.item].block) {
+          state.items[e.item].queued = null;
+          state.queuedItems?.delete(e.item);
+        }
         break;
       }
       const b = state.blocks[e.block];
       if (!b) break;
       if (e.item) {
-        if (state.items[e.item]) state.items[e.item].queued = null;
+        if (state.items[e.item]) {
+          state.items[e.item].queued = null;
+          state.queuedItems?.delete(e.item);
+        }
       } else b.whole = null;
       syncQueued(state, b);
       break;
@@ -450,7 +677,9 @@ export function apply(state, e) {
     case 'item.add': {
       const it = e.item;
       if (!it?.id) break;
-      state.items[it.id] = {
+      const prev = state.items[it.id];
+      if (prev) unindexItem(state, prev);
+      const item = {
         kind: 'task',
         block: null,
         detail: '',
@@ -461,8 +690,11 @@ export function apply(state, e) {
         by: actor,
         history: [],
       };
+      state.items[it.id] = item;
       // Typed into Up next (B31): filed with no block and queued at once, for whoever takes it to file properly.
-      if (e.queue === true && !state.items[it.id].block) state.items[it.id].queued = { pos: ++state.queueSeq, ts: e.ts, by: actor };
+      if (e.queue === true && !item.block) item.queued = { pos: ++state.queueSeq, ts: e.ts, by: actor };
+      indexItem(state, item);
+      if (prev?.queued && state.blocks[prev.block]) syncQueued(state, state.blocks[prev.block]);
       if (it.kind === 'question') {
         addUnique(me.asked, it.id);
         if (actor !== HUMAN) setStatus(me, 'waiting', e.ts);
@@ -472,14 +704,10 @@ export function apply(state, e) {
     case 'item.update': {
       const it = state.items[e.item];
       if (!it) break;
+      unindexItem(state, it);
       const before = it.status;
       const wasBlock = it.block;
       for (const k of ['status', 'title', 'block', 'assignee', 'answer', 'detail']) if (e[k] !== undefined) it[k] = e[k];
-      // Given to someone, taken up, finished or moved: it leaves the queue.
-      if (it.queued && (e.assignee || ['doing', 'done', 'wontfix'].includes(e.status) || (e.block && e.block !== wasBlock))) {
-        it.queued = null;
-        if (state.blocks[wasBlock]) syncQueued(state, state.blocks[wasBlock]);
-      }
       // Work an agent takes up (it marks the item doing, or the person gives it the item) is its task line now (B8).
       const worker = e.assignee || (e.status === 'doing' && actor !== HUMAN ? actor : null);
       if (worker && worker !== HUMAN && state.agents[worker] && it.kind !== 'question' && it.kind !== 'suggestion' && it.status !== 'done' && it.status !== 'wontfix') state.agents[worker].task = `${it.id}: ${it.title}`;
@@ -489,11 +717,19 @@ export function apply(state, e) {
         asker.inbox.push({ id: e.id, ts: e.ts, from: actor, text: `Answer to ${it.id} (${it.title}): ${e.answer}` });
         if (it.status === 'open') it.status = 'done';
       }
+      // Given to someone, taken up, finished or moved: it leaves the queue.
+      let needSyncWasBlock = false;
+      if (it.queued && (e.assignee || ['doing', 'done', 'wontfix'].includes(it.status) || (e.block !== undefined && e.block !== wasBlock))) {
+        it.queued = null;
+        if (state.blocks[wasBlock]) needSyncWasBlock = true;
+      }
       if (it.kind === 'question' && it.status !== 'open' && before === 'open' && it.by && state.agents[it.by]) {
         const asker = state.agents[it.by];
         remove(asker.asked, it.id);
         if (asker.status === 'waiting' && !asker.asked.length) setStatus(asker, 'working', e.ts);
       }
+      indexItem(state, it);
+      if (needSyncWasBlock) syncQueued(state, state.blocks[wasBlock]);
       break;
     }
     // An item filed by mistake goes away: off the queue, out of its asker's open questions, out of the state. The
@@ -501,6 +737,8 @@ export function apply(state, e) {
     case 'item.delete': {
       const it = state.items[e.item];
       if (!it) break;
+      unindexItem(state, it);
+      trackItemId(state, e.item);
       delete state.items[e.item];
       state.deleted.push(e.item);
       if (it.queued && state.blocks[it.block]) syncQueued(state, state.blocks[it.block]);
@@ -562,10 +800,19 @@ export function apply(state, e) {
     case 'board.change': {
       for (const [from, to] of Object.entries(e.remap || {})) {
         if (!state.blocks[to]) continue;
-        for (const it of Object.values(state.items)) {
+        const list = state.itemsByBlock ? [...(state.itemsByBlock.get(from) || [])].map((id) => state.items[id]).filter(Boolean) : Object.values(state.items);
+        let movedQueued = false;
+        for (const it of list) {
           if (it.block !== from || it.status === 'done' || it.status === 'wontfix') continue;
+          unindexItem(state, it);
           it.block = to;
           it.history.push({ ts: e.ts, by: actor, status: it.status, note: `moved from ${from} with the board` });
+          indexItem(state, it);
+          if (it.queued) movedQueued = true;
+        }
+        if (movedQueued) {
+          if (state.blocks[from]) syncQueued(state, state.blocks[from]);
+          syncQueued(state, state.blocks[to]);
         }
       }
       break;
@@ -682,6 +929,16 @@ export function needsHuman(state, agentId, now) {
 
 // The items assigned to an agent that are marked blocked, oldest first (T85).
 export function blockedItems(state, agentId) {
+  if (state.blockedItemsByAgent) {
+    const ids = state.blockedItemsByAgent.get(agentId);
+    if (!ids || !ids.size) return [];
+    const out = [];
+    for (const id of ids) {
+      const it = state.items[id];
+      if (it && it.assignee === agentId && it.status === 'blocked' && it.kind !== 'suggestion') out.push(it);
+    }
+    return out.sort((x, y) => blockedAt(x) - blockedAt(y));
+  }
   return Object.values(state.items).filter((it) => it.assignee === agentId && it.status === 'blocked' && it.kind !== 'suggestion').sort((x, y) => blockedAt(x) - blockedAt(y));
 }
 const blockedAt = (it) => (it.history || []).findLast((h) => h.status === 'blocked')?.ts || it.createdAt || 0;
@@ -695,7 +952,7 @@ export function presence(state, agentId, now) {
   if (now - a.lastSeen > quietLimit(state, a)) return 'stale';
   if (openQuestions(state, agentId).length) return 'waiting';
   // Blocked (T85): it said so, or, between turns with nothing in progress, its work is marked blocked.
-  if (a.status !== 'working' && a.status !== 'waiting' && blockedItems(state, agentId).length && !Object.values(state.items).some((it) => it.assignee === agentId && it.status === 'doing')) return 'blocked';
+  if (a.status !== 'working' && a.status !== 'waiting' && blockedItems(state, agentId).length && !hasAssignedItem(state, agentId, (it) => it.status === 'doing')) return 'blocked';
   return a.status;
 }
 
@@ -707,7 +964,7 @@ export function isIdleFree(state, agentId, now) {
   const p = presence(state, agentId, now);
   if (p !== 'review' && p !== 'idle') return false;
   if (a.held.length) return false;
-  return !Object.values(state.items).some((it) => it.assignee === agentId && (it.status === 'open' || it.status === 'doing' || it.status === 'blocked'));
+  return !hasAssignedItem(state, agentId, (it) => it.status === 'open' || it.status === 'doing' || it.status === 'blocked');
 }
 
 // Whether a message reaches the agent soon: it is mid-turn (it reads its inbox on its next tool call) or about to
@@ -746,6 +1003,16 @@ export function presenceSince(state, agentId, now) {
 }
 
 export function openQuestions(state, agentId) {
+  if (state.openQuestionsByAgent) {
+    const ids = state.openQuestionsByAgent.get(agentId);
+    if (!ids || !ids.size) return [];
+    const out = [];
+    for (const id of ids) {
+      const it = state.items[id];
+      if (it && it.kind === 'question' && it.by === agentId && it.status === 'open') out.push(it);
+    }
+    return out;
+  }
   return Object.values(state.items).filter((it) => it.kind === 'question' && it.by === agentId && it.status === 'open');
 }
 
@@ -761,6 +1028,22 @@ export function heat(block, now, halfLifeMs = 20 * 60_000) {
 
 export function itemCounts(state, blockId) {
   const c = { bug: 0, task: 0, decision: 0, question: 0, note: 0, open: 0, doing: 0, done: 0 };
+  if (state.itemsByBlock && blockId) {
+    const ids = state.itemsByBlock.get(blockId);
+    if (!ids) return c;
+    for (const id of ids) {
+      const it = state.items[id];
+      if (!it || it.block !== blockId) continue;
+      if (it.status === 'done' || it.status === 'wontfix') {
+        c.done++;
+        continue;
+      }
+      c[it.kind] = (c[it.kind] || 0) + 1;
+      c.open++;
+      if (it.status === 'doing') c.doing++;
+    }
+    return c;
+  }
   for (const it of Object.values(state.items)) {
     if (it.block !== blockId) continue;
     if (it.status === 'done' || it.status === 'wontfix') {
@@ -842,9 +1125,21 @@ export function alerts(state, now) {
       });
     }
   }
-  for (const it of Object.values(state.items)) {
-    if (it.kind === 'question' && it.status === 'open' && it.by && it.by !== HUMAN) {
-      out.push({ kind: 'question', severity: 'medium', ts: it.createdAt, block: it.block, agent: it.by, item: it.id, text: `${agentName(state, it.by)} asks: ${it.title}` });
+  if (state.openQuestionsByAgent) {
+    for (const [agentId, ids] of state.openQuestionsByAgent) {
+      if (!agentId || agentId === HUMAN) continue;
+      for (const id of ids) {
+        const it = state.items[id];
+        if (it && it.kind === 'question' && it.status === 'open' && it.by === agentId) {
+          out.push({ kind: 'question', severity: 'medium', ts: it.createdAt, block: it.block, agent: it.by, item: it.id, text: `${agentName(state, it.by)} asks: ${it.title}` });
+        }
+      }
+    }
+  } else {
+    for (const it of Object.values(state.items)) {
+      if (it.kind === 'question' && it.status === 'open' && it.by && it.by !== HUMAN) {
+        out.push({ kind: 'question', severity: 'medium', ts: it.createdAt, block: it.block, agent: it.by, item: it.id, text: `${agentName(state, it.by)} asks: ${it.title}` });
+      }
     }
   }
   const rank = { high: 0, medium: 1, low: 2 };
@@ -871,8 +1166,15 @@ export function queuedIntent(state, queued) {
 export function queueEntries(state) {
   const out = [];
   for (const b of Object.values(state.blocks)) if (b.whole) out.push({ kind: 'block', block: b.id, pos: b.whole.pos, note: b.whole.note });
-  for (const it of Object.values(state.items)) {
-    if (it.queued && it.status !== 'done' && it.status !== 'wontfix') out.push({ kind: 'item', item: it.id, block: it.block || null, pos: it.queued.pos });
+  if (state.queuedItems) {
+    for (const id of state.queuedItems) {
+      const it = state.items[id];
+      if (it && it.queued && it.status !== 'done' && it.status !== 'wontfix') out.push({ kind: 'item', item: it.id, block: it.block || null, pos: it.queued.pos });
+    }
+  } else {
+    for (const it of Object.values(state.items)) {
+      if (it.queued && it.status !== 'done' && it.status !== 'wontfix') out.push({ kind: 'item', item: it.id, block: it.block || null, pos: it.queued.pos });
+    }
   }
   return out.sort((x, y) => x.pos - y.pos);
 }
@@ -920,12 +1222,27 @@ export function contextFor(state, agentId, blockId, now, branches) {
     out.reserved++;
     out.points += 20;
   }
-  for (const it of Object.values(state.items)) {
-    if (it.block !== blockId) continue;
-    const finished = it.history.some((x) => x.by === agentId && x.status === 'done');
-    if (it.by === agentId || finished) {
-      out.items++;
-      out.points += 5;
+  if (state.itemsByBlock) {
+    const ids = state.itemsByBlock.get(blockId);
+    if (ids) {
+      for (const id of ids) {
+        const it = state.items[id];
+        if (!it || it.block !== blockId) continue;
+        const finished = it.history.some((x) => x.by === agentId && x.status === 'done');
+        if (it.by === agentId || finished) {
+          out.items++;
+          out.points += 5;
+        }
+      }
+    }
+  } else {
+    for (const it of Object.values(state.items)) {
+      if (it.block !== blockId) continue;
+      const finished = it.history.some((x) => x.by === agentId && x.status === 'done');
+      if (it.by === agentId || finished) {
+        out.items++;
+        out.points += 5;
+      }
     }
   }
   if (branches?.get(agentId)?.has(blockId)) {
@@ -1125,9 +1442,18 @@ export function makeEvent(state, type, by, payload = {}, now = Date.now(), rand 
   if (type === 'item.add' && e.item && !e.item.id) {
     const prefix = KIND_PREFIX[e.item.kind] || 'T';
     let n = 0;
-    for (const id of [...Object.keys(state.items), ...(state.deleted || [])]) {
-      const m = new RegExp(`^${prefix}(\\d+)$`).exec(id);
-      if (m) n = Math.max(n, Number(m[1]));
+    if (state.nextId) {
+      n = state.nextId[prefix] || 0;
+    } else {
+      const re = new RegExp(`^${prefix}(\\d+)$`);
+      for (const id of Object.keys(state.items || {})) {
+        const m = re.exec(id);
+        if (m) n = Math.max(n, Number(m[1]));
+      }
+      for (const id of state.deleted || []) {
+        const m = re.exec(id);
+        if (m) n = Math.max(n, Number(m[1]));
+      }
     }
     e.item = { ...e.item, id: `${prefix}${n + 1}` };
   }
@@ -1263,6 +1589,21 @@ export function checkEvent(state, e, now = Date.now()) {
   }
 }
 
+const HEX_SHA = /^[0-9a-f]{3,64}$/i;
+const MAX_TITLE_LEN = 1000;
+const MAX_TEXT_LEN = 32768;
+const MAX_ARRAY_LEN = 1000;
+const TEXT_FIELDS = ['text', 'note', 'intent', 'doing', 'task', 'summary', 'cmd'];
+
+function validBranch(b) {
+  if (typeof b !== 'string' || !b.length || b.length > 255) return false;
+  if (b === '@' || b.startsWith('-') || b.startsWith('/') || b.endsWith('/') || b.endsWith('.') || b.endsWith('.lock')) return false;
+  if (b.includes('..') || b.includes('@{') || b.includes('//')) return false;
+  if (b.split('/').some((seg) => seg.startsWith('.') || seg.endsWith('.lock'))) return false;
+  if (/[\x00-\x1f\x7f\s~^:?*[\]\\;|&$`<>()'"!]/.test(b)) return false;
+  return true;
+}
+
 // Types, ids and enums, before any rule: a value from outside reaches state keys, timers and markup.
 function checkShape(e, now) {
   if (!e || typeof e !== 'object') return 'An event is an object.';
@@ -1278,6 +1619,8 @@ function checkShape(e, now) {
     given(e.block) ? id(e.block, 'block') : null,
     given(e.worktree) ? id(e.worktree, 'worktree') : null,
     given(e.to) && e.to !== '*' ? id(e.to, 'agent') : null,
+    given(e.commit) && (typeof e.commit !== 'string' || !HEX_SHA.test(e.commit)) ? 'commit must be a hex SHA.' : null,
+    given(e.branch) && !validBranch(e.branch) ? 'branch must be a valid git refname.' : null,
     oneOf(e.mode, ['own', 'watch'], 'Modes'),
     oneOf(e.outcome, OUTCOMES, 'Outcomes'),
     e.type === 'touch' ? oneOf(e.op, TOUCH_OPS, 'Touch ops') : null,
@@ -1291,21 +1634,61 @@ function checkShape(e, now) {
     oneOf(e.activity, ACTIVITIES, 'Activities'),
     e.type === 'item.update' ? oneOf(e.status, ITEM_STATUS, 'Statuses') : null,
   ];
+  for (const k of TEXT_FIELDS) {
+    if (e[k] !== undefined && e[k] !== null) {
+      if (typeof e[k] !== 'string') checks.push(`${k} must be a string.`);
+      else if (e[k].length > MAX_TEXT_LEN) checks.push(`${k} is too long (max ${MAX_TEXT_LEN} characters).`);
+    }
+  }
   if (e.type === 'agent.join' && e.agent && typeof e.agent === 'object') {
     if (given(e.agent.id)) checks.push(id(e.agent.id, 'agent'));
     if (given(e.agent.color) && !PALETTE.includes(e.agent.color)) checks.push(`Colors are ${PALETTE.join(', ')}.`);
     if (e.agent.pty !== undefined && !(typeof e.agent.pty === 'string' && e.agent.pty.length < 300 && (e.agent.pty === '' || /\/ptys\/[\w.-]+\.sock$/.test(e.agent.pty)))) checks.push('pty is the path of a qb run socket.');
   }
-  if (e.type === 'item.update' || ((e.type === 'block.queue' || e.type === 'block.unqueue') && given(e.item))) checks.push(id(e.item, 'item'));
+  if (e.type === 'item.update' || e.type === 'item.delete' || ((e.type === 'block.queue' || e.type === 'block.unqueue') && given(e.item))) checks.push(id(e.item, 'item'));
+  if (e.type === 'item.update') {
+    if (e.assignee !== undefined && e.assignee !== null) checks.push(id(e.assignee, 'agent'));
+    if (e.title !== undefined) {
+      if (typeof e.title !== 'string') checks.push('title must be a string.');
+      else if (e.title.length > MAX_TITLE_LEN) checks.push(`title is too long (max ${MAX_TITLE_LEN} characters).`);
+    }
+    if (e.detail !== undefined) {
+      if (typeof e.detail !== 'string') checks.push('detail must be a string.');
+      else if (e.detail.length > MAX_TEXT_LEN) checks.push(`detail is too long (max ${MAX_TEXT_LEN} characters).`);
+    }
+    if (e.answer !== undefined) {
+      if (typeof e.answer !== 'string') checks.push('answer must be a string.');
+      else if (e.answer.length > MAX_TEXT_LEN) checks.push(`answer is too long (max ${MAX_TEXT_LEN} characters).`);
+    }
+  }
   if (e.type === 'item.add') {
     if (!e.item || typeof e.item !== 'object') return 'An item needs a title.';
+    if (e.item.title !== undefined) {
+      if (typeof e.item.title !== 'string') checks.push('title must be a string.');
+      else if (e.item.title.length > MAX_TITLE_LEN) checks.push(`title is too long (max ${MAX_TITLE_LEN} characters).`);
+    }
+    if (e.item.detail !== undefined && e.item.detail !== null) {
+      if (typeof e.item.detail !== 'string') checks.push('detail must be a string.');
+      else if (e.item.detail.length > MAX_TEXT_LEN) checks.push(`detail is too long (max ${MAX_TEXT_LEN} characters).`);
+    }
     if (given(e.item.id)) checks.push(id(e.item.id, 'item'));
     if (given(e.item.block)) checks.push(id(e.item.block, 'block'));
+    if (e.item.assignee !== undefined && e.item.assignee !== null) checks.push(id(e.item.assignee, 'agent'));
     checks.push(oneOf(e.item.kind, ITEM_KINDS, 'Kinds'), oneOf(e.item.status, ITEM_STATUS, 'Statuses'));
   }
-  if (e.blocks !== undefined) checks.push(Array.isArray(e.blocks) ? e.blocks.map((b) => id(b, 'block')).find(Boolean) || null : 'blocks is a list of block ids.');
-  if (e.files !== undefined && !(Array.isArray(e.files) && e.files.every((f) => typeof f === 'string'))) checks.push('files is a list of paths.');
-  if (e.ids !== undefined && !(Array.isArray(e.ids) && e.ids.every((x) => typeof x === 'string'))) checks.push('ids is a list of event ids.');
+  if (e.blocks !== undefined) {
+    if (!Array.isArray(e.blocks)) checks.push('blocks is a list of block ids.');
+    else if (e.blocks.length > MAX_ARRAY_LEN) checks.push(`blocks has too many entries (max ${MAX_ARRAY_LEN}).`);
+    else checks.push(e.blocks.map((b) => id(b, 'block')).find(Boolean) || null);
+  }
+  if (e.files !== undefined) {
+    if (!Array.isArray(e.files) || !e.files.every((f) => typeof f === 'string')) checks.push('files is a list of paths.');
+    else if (e.files.length > MAX_ARRAY_LEN) checks.push(`files has too many entries (max ${MAX_ARRAY_LEN}).`);
+  }
+  if (e.ids !== undefined) {
+    if (!Array.isArray(e.ids) || !e.ids.every((x) => typeof x === 'string')) checks.push('ids is a list of event ids.');
+    else if (e.ids.length > MAX_ARRAY_LEN) checks.push(`ids has too many entries (max ${MAX_ARRAY_LEN}).`);
+  }
   if (e.type === 'merge.order' && !Number.isFinite(e.pos)) checks.push('A position is a number.');
   if (given(e.ahead) && !(Number.isInteger(e.ahead) && e.ahead >= 0)) checks.push('ahead is a count of commits.');
   return checks.find(Boolean) || null;
@@ -1362,6 +1745,8 @@ export function describeEvent(state, e) {
       return `${by} filed ${e.item.kind || 'task'} ${e.item.id}${e.item.block ? ` in ${block(e.item.block)}` : ''}: ${e.item.title}`;
     case 'item.update':
       return `${by} set ${e.item} to ${e.status || 'updated'}${e.answer ? `: ${e.answer}` : ''}`;
+    case 'item.delete':
+      return `${by} deleted ${e.item}`;
     case 'touch':
       if (e.op === 'run') return `${who} ran ${e.cmd || 'a command'}`;
       return `${who} ${e.op === 'read' ? 'read' : 'edited'} ${(e.files || []).join(', ')}`;

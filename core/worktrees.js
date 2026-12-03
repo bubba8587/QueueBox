@@ -5,20 +5,44 @@
 // Nothing here needs the agent's cooperation, which is what makes the board work with any agent on any
 // model: whatever edits files in a worktree shows up.
 
-import fs from 'node:fs';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { safeId } from './model.js';
 
+const GIT_TIMEOUT_MS = 15_000;
+const FORECAST_CONCURRENCY = 4;
+const FORECAST_CACHE_MAX = 500;
+const HEX_COMMIT = /^[0-9a-f]{4,64}$/i;
+
 // Every call reads without taking the optional index lock, so a poll every few seconds never makes an agent's
 // own `git add` or `git commit` fail on index.lock. `raw` keeps the output as git wrote it (NUL-separated -z).
-function git(cwd, args, { raw = false } = {}) {
+function git(cwd, args, { raw = false, timeout = GIT_TIMEOUT_MS } = {}) {
   return new Promise((resolve) => {
-    execFile('git', ['--no-optional-locks', ...args], { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }, (err, stdout) => {
+    execFile('git', ['--no-optional-locks', ...args], { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout }, (err, stdout) => {
       const out = String(stdout || '');
-      resolve({ ok: !err, code: err ? err.code ?? 1 : 0, out: raw ? out : out.trim() });
+      const killed = Boolean(err && (err.killed || err.signal));
+      const code = err ? (killed ? -1 : (typeof err.code === 'number' ? err.code : -1)) : 0;
+      resolve({ ok: !err, code, killed, out: raw ? out : out.trim() });
     });
   });
+}
+
+async function mapLimit(items, limit, fn) {
+  const results = new Array(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      try {
+        results[i] = await fn(items[i], i);
+      } catch {
+        results[i] = undefined;
+      }
+    }
+  });
+  await Promise.all(workers);
+  return results;
 }
 
 // `git status --porcelain -z`: "XY path", NUL-ended, and a rename or copy's source path as the next field.
@@ -38,15 +62,15 @@ export function parseStatus(out) {
 // `git diff --numstat -z`: "added TAB deleted TAB path", NUL-ended; a rename leaves the path empty and gives the
 // source and the destination as the next two fields. Binary files count "-" lines.
 // A new file's lines, as added: text files under a megabyte, else 0 (what numstat says of a binary).
-function untrackedLines(file) {
+async function untrackedLines(file) {
   try {
-    const st = fs.statSync(file);
-    if (!st.isFile() || st.size > 1_000_000) return 0;
-    const buf = fs.readFileSync(file);
-    if (buf.includes(0)) return 0;
+    const st = await fs.lstat(file);
+    if (!st.isFile() || st.size === 0 || st.size > 1_000_000) return 0;
+    const buf = await fs.readFile(file);
+    if (!buf.length || buf.length > 1_000_000 || buf.includes(0)) return 0;
     let n = 0;
     for (const b of buf) if (b === 10) n++;
-    return buf.length && buf[buf.length - 1] !== 10 ? n + 1 : n;
+    return buf[buf.length - 1] !== 10 ? n + 1 : n;
   } catch {
     return 0;
   }
@@ -122,7 +146,18 @@ export function worktreeName(wt) {
 export async function worktreeSnapshot(root, { base } = {}) {
   const list = await listWorktrees(root);
   const b = await baseRef(root, base);
-  const rows = await Promise.all(list.filter((wt) => !wt.bare && !wt.prunable && fs.existsSync(wt.path)).map((wt) => inspect(wt, b)));
+  const candidates = list.filter((wt) => !wt.bare && !wt.prunable);
+  const alive = await Promise.all(
+    candidates.map(async (wt) => {
+      try {
+        await fs.access(wt.path);
+        return wt;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  const rows = await Promise.all(alive.filter(Boolean).map((wt) => inspect(wt, b)));
   return { base: b.name, at: Date.now(), list: rows, clashes: await forecast(root, rows) };
 }
 
@@ -131,13 +166,15 @@ export async function worktreeSnapshot(root, { base } = {}) {
 // not clashes. Results are kept per pair of commits, so a pair is merged again only when a branch moves.
 const forecastCache = new Map();
 export async function forecast(root, rows) {
-  const branches = rows.filter((r) => !r.main && r.head && r.ahead > 0);
+  const branches = rows.filter((r) => !r.main && typeof r.head === 'string' && r.head && !r.head.startsWith('-') && r.ahead > 0);
   const sets = branches.map((r) => new Set(r.files));
-  const out = [];
+  const resolvedRoot = path.resolve(root);
+  const pairs = [];
   for (let i = 0; i < branches.length; i++) {
     for (let j = i + 1; j < branches.length; j++) {
       const a = branches[i];
       const b = branches[j];
+      if (a.head === b.head) continue;
       const [small, big] = sets[i].size <= sets[j].size ? [sets[i], sets[j]] : [sets[j], sets[i]];
       let shared = false;
       for (const f of small) {
@@ -147,15 +184,34 @@ export async function forecast(root, rows) {
         }
       }
       if (!shared) continue;
-      const key = `${a.head}|${b.head}`;
-      if (!forecastCache.has(key)) {
-        const res = await git(root, ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', a.head, b.head], { raw: true });
-        forecastCache.set(key, conflictsOf(res));
-        if (forecastCache.size > 500) forecastCache.delete(forecastCache.keys().next().value);
-      }
-      const files = forecastCache.get(key);
-      if (files.length) out.push({ a: a.name, b: b.name, files });
+      const [h1, h2] = a.head <= b.head ? [a.head, b.head] : [b.head, a.head];
+      const key = `${resolvedRoot}\0${h1}\0${h2}`;
+      pairs.push({ a, b, h1, h2, key });
     }
+  }
+  const inFlight = new Map();
+  const results = await mapLimit(pairs, FORECAST_CONCURRENCY, async ({ h1, h2, key }) => {
+    if (forecastCache.has(key)) return forecastCache.get(key);
+    if (!inFlight.has(key)) {
+      inFlight.set(
+        key,
+        git(root, ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', h1, h2], { raw: true }).then((res) => {
+          if (res.ok || res.code === 1) {
+            const files = conflictsOf(res);
+            forecastCache.set(key, files);
+            if (forecastCache.size > FORECAST_CACHE_MAX) forecastCache.delete(forecastCache.keys().next().value);
+            return files;
+          }
+          return [];
+        }),
+      );
+    }
+    return inFlight.get(key);
+  });
+  const out = [];
+  for (let k = 0; k < pairs.length; k++) {
+    const files = results[k];
+    if (files?.length) out.push({ a: pairs[k].a.name, b: pairs[k].b.name, files });
   }
   return out;
 }
@@ -215,10 +271,12 @@ async function inspect(wt, baseIn) {
       }
     }
   }
-  for (const e of entries) {
-    if (e.code !== '??') continue;
+  const untracked = entries.filter((e) => e.code === '??');
+  const untrackedCounts = await mapLimit(untracked, 8, (e) => untrackedLines(path.join(cwd, e.path)));
+  for (let i = 0; i < untracked.length; i++) {
+    const e = untracked[i];
+    const add = untrackedCounts[i] || 0;
     files.add(e.path);
-    const add = untrackedLines(path.join(cwd, e.path));
     row.add += add;
     changes.set(e.path, { file: e.path, add, del: 0, stage: 'uncommitted' });
   }
@@ -233,14 +291,16 @@ async function inspect(wt, baseIn) {
 
 // The files that differ between two commits, or null when git can't say (a commit that is gone).
 export async function changedBetween(cwd, a, b) {
-  const res = await git(cwd, ['diff', '--name-only', '-z', a, b], { raw: true });
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b || a.startsWith('-') || b.startsWith('-')) return null;
+  const res = await git(cwd, ['diff', '--name-only', '-z', a, b, '--'], { raw: true });
   return res.ok ? new Set(res.out.split('\0').filter(Boolean)) : null;
 }
 
 // Whether a commit has reached the base branch, so a queued merge can be marked landed.
 export async function landed(root, commit, base) {
+  if (typeof commit !== 'string' || !HEX_COMMIT.test(commit)) return false;
   const b = await baseRef(root, base);
-  return (await git(root, ['merge-base', '--is-ancestor', commit, b.ref])).ok;
+  return (await git(root, ['merge-base', '--is-ancestor', '--', commit, b.ref])).ok;
 }
 
 // The worktree that holds a path (the deepest one containing it).

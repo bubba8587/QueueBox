@@ -1,3 +1,13 @@
 #!/bin/sh
 # The QueueBox command line. `qb help` lists the commands. Follows a symlink, so it can sit on PATH.
-exec node "$(dirname "$(readlink -f "$0")")/cli.js" "$@"
+target="$0"
+while [ -L "$target" ]; do
+  dir=$(CDPATH= cd -- "$(dirname -- "$target")" && pwd -P)
+  link=$(readlink "$target")
+  case "$link" in
+    /*) target="$link" ;;
+    *) target="$dir/$link" ;;
+  esac
+done
+dir=$(CDPATH= cd -- "$(dirname -- "$target")" && pwd -P)
+exec node "$dir/cli.js" "$@"

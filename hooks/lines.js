@@ -9,7 +9,9 @@ export function lineCounts(tool, input = {}, response = {}) {
     let add = 0;
     let del = 0;
     for (const hunk of patch) {
-      for (const line of hunk.lines || []) {
+      if (!hunk || typeof hunk !== 'object' || !Array.isArray(hunk.lines)) continue;
+      for (const line of hunk.lines) {
+        if (typeof line !== 'string') continue;
         if (line.startsWith('+')) add++;
         else if (line.startsWith('-')) del++;
       }
@@ -33,14 +35,17 @@ export function lineCounts(tool, input = {}, response = {}) {
     for (const n of left.values()) del += n;
     return { add, del };
   };
-  if (tool === 'Edit') return pair(input.old_string, input.new_string);
+  const inp = input && typeof input === 'object' ? input : {};
+  if (tool === 'Edit') return pair(inp.old_string, inp.new_string);
   if (tool === 'MultiEdit') {
-    return (input.edits || []).reduce((acc, e) => {
+    const edits = Array.isArray(inp.edits) ? inp.edits : [];
+    return edits.reduce((acc, e) => {
+      if (!e || typeof e !== 'object') return acc;
       const c = pair(e.old_string, e.new_string);
       return { add: acc.add + c.add, del: acc.del + c.del };
     }, { add: 0, del: 0 });
   }
-  if (tool === 'Write') return { add: count(input.content), del: 0 };
+  if (tool === 'Write') return { add: count(inp.content), del: 0 };
   return {};
 }
 

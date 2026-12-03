@@ -8,11 +8,11 @@ import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  HUMAN, UNMAPPED, OUTCOMES, ITEM_STATUS, reduce, makeEvent, findBlock, blockMeta, agentName, presence, alerts, queue,
+  HUMAN, UNMAPPED, OUTCOMES, ITEM_STATUS, reduce, makeEvent, checkEvent, findBlock, blockMeta, agentName, presence, alerts, queue,
   itemCounts, describeEvent, clock, ago, queuedIntent, activityOf, queueEntries, nextFor, queuePlan, isIdleFree, EVENT_TYPES,
 } from './core/model.js';
 import { blockForPath, matchDetail, normalizePath } from './core/glob.js';
-import { openStore, remoteStore, findBoardDir } from './core/store.js';
+import { openStore, remoteStore, findBoardDir, parseLines } from './core/store.js';
 import { changedFiles } from './core/files.js';
 import { worktreeSnapshot } from './core/worktrees.js';
 import { mergeChecks, agentsInWorktree, blocksOf, mergeCommand } from './core/merges.js';
@@ -29,7 +29,7 @@ const shownPresence = (state, id, now) => (p => (p === 'review' ? 'idle' : p))(p
 // ---------------------------------------------------------------------------------------------
 // Arguments
 
-function parse(argv) {
+export function parse(argv) {
   const pos = [];
   const flags = {};
   for (let i = 0; i < argv.length; i++) {
@@ -39,20 +39,36 @@ function parse(argv) {
       break;
     }
     if (a.startsWith('--')) {
-      const [k, v] = a.slice(2).split('=', 2);
-      if (v !== undefined) flags[k] = v;
-      else if (argv[i + 1] !== undefined && !argv[i + 1].startsWith('-') && !BOOLEAN.has(k)) flags[k] = argv[++i];
-      else flags[k] = true;
+      const rest = a.slice(2);
+      const eq = rest.indexOf('=');
+      if (eq >= 0) {
+        flags[rest.slice(0, eq)] = rest.slice(eq + 1);
+      } else {
+        const k = rest;
+        if (VALUE_FLAGS.has(k) && argv[i + 1] !== undefined) flags[k] = argv[++i];
+        else if (argv[i + 1] !== undefined && !argv[i + 1].startsWith('-') && !BOOLEAN.has(k)) flags[k] = argv[++i];
+        else flags[k] = true;
+      }
     } else if (/^-[a-z]$/.test(a)) {
-      const k = { n: 'n', f: 'follow', j: 'json' }[a[1]] || a[1];
-      if (k === 'n') flags.n = argv[++i];
+      const k = { n: 'n', f: 'follow', j: 'json', h: 'help', v: 'version' }[a[1]] || a[1];
+      if (k === 'n' && argv[i + 1] !== undefined) flags.n = argv[++i];
       else flags[k] = true;
     } else pos.push(a);
   }
   return { cmd: pos.shift() || 'board', pos, flags };
 }
 
-const BOOLEAN = new Set(['json', 'watch', 'force', 'all', 'landed', 'parked', 'handoff', 'dropped', 'keep', 'staged', 'open', 'follow', 'auto', 'quiet', 'peek', 'no-open', 'no-hooks', 'wait', 'take', 'any']);
+const VALUE_FLAGS = new Set([
+  'url', 'as', 'agent', 'name', 'task', 'model', 'kind', 'note', 'for', 'outcome',
+  'op', 'block', 'answer', 'to', 'district', 'n', 'since', 'worktree', 'port',
+  'host', 'out', 'into', 'before', 'detail', 'timeout', 'title',
+]);
+
+const BOOLEAN = new Set([
+  'json', 'watch', 'force', 'all', 'landed', 'parked', 'handoff', 'dropped', 'keep',
+  'staged', 'open', 'follow', 'auto', 'quiet', 'peek', 'no-open', 'no-hooks', 'wait',
+  'take', 'any', 'empty', 'help', 'version',
+]);
 
 class Refusal extends Error {}
 
@@ -153,8 +169,22 @@ const commands = {
   // `qb board` alone is the summary; with a word after it, it reshapes the board (core/board-ops.js).
   async board(ctx) {
     const sub = ctx.pos[0];
-    if (!sub) return console.log(summary(ctx.state, ctx.now, ctx.me));
-    if (!BOARD_SUBCOMMANDS[sub]) throw new Refusal(`\`qb board\` reshapes with ${Object.keys(BOARD_SUBCOMMANDS).join(', ')}. \`qb help\` has the forms.`);
+    if (!sub) {
+      if (ctx.flags.json) {
+        const agents = Object.values(ctx.state.agents).filter((a) => a.id !== HUMAN && !a.leftAt);
+        const blocks = ctx.board.blocks.map((b) => ({ ...b, state: ctx.state.blocks[b.id] }));
+        return console.log(JSON.stringify({
+          board: ctx.board.name,
+          agents,
+          blocks,
+          queue: queueEntries(ctx.state),
+          alerts: alerts(ctx.state, ctx.now),
+          summary: summary(ctx.state, ctx.now, ctx.me),
+        }, null, 2));
+      }
+      return console.log(summary(ctx.state, ctx.now, ctx.me));
+    }
+    if (!Object.hasOwn(BOARD_SUBCOMMANDS, sub)) throw new Refusal(`\`qb board\` reshapes with ${Object.keys(BOARD_SUBCOMMANDS).join(', ')}. \`qb help\` has the forms.`);
     if (ctx.store.kind !== 'local') throw new Refusal('Reshape the board on the machine that has it (qb board talks to board.json directly), or from the page.');
     const op = BOARD_SUBCOMMANDS[sub](ctx, ctx.pos.slice(1));
     let res;
@@ -185,11 +215,26 @@ const commands = {
       await commit(ctx, [e]);
     }
     const child = spawn(python, [path.join(HERE, 'core', 'ptyrun.py'), sock, ...cmd], { stdio: 'inherit', env: { ...process.env, ...(agent ? { QUEUEBOX_AGENT: agent } : {}) } });
-    const code = await new Promise((resolve) => child.on('exit', (c, sig) => resolve(c ?? (sig ? 1 : 0))));
-    if (agent) {
-      const st = ctx.store.state();
-      await ctx.store.commit([makeEvent(st, 'agent.leave', agent, { note: `${path.basename(cmd[0])} exited` }, Date.now())]).catch(() => {});
+    let code = 1;
+    let spawnErr = null;
+    try {
+      code = await new Promise((resolve, reject) => {
+        child.once('error', reject);
+        child.once('exit', (c, sig) => resolve(c ?? (sig ? 1 : 0)));
+      });
+    } catch (err) {
+      spawnErr = err;
+    } finally {
+      if (agent) {
+        try {
+          const st = ctx.store.state();
+          await ctx.store.commit([makeEvent(st, 'agent.leave', agent, { note: `${path.basename(cmd[0])} exited` }, Date.now())]);
+        } catch {
+          // Best-effort leave on exit.
+        }
+      }
     }
+    if (spawnErr) throw new Error(`Could not run ${cmd[0]}: ${spawnErr.message}`);
     process.exitCode = code;
   },
 
@@ -272,7 +317,53 @@ const commands = {
     const it = q.kind === 'item' ? ctx.state.items[q.item] : null;
     // An item typed into Up next has no block yet (B31): it is given, and the taker files it properly or returns it.
     if (it && !q.block) {
-      await commit(ctx, [...joinIfNeeded(ctx), ev(ctx, 'item.update', { item: it.id, status: 'doing', assignee: ctx.me, note: 'taken from the queue' }), ev(ctx, 'agent.status', { task: `${it.id}: ${it.title}`, status: 'working' })]);
+      if (ctx.store.kind === 'local') {
+        const claimed = ctx.store.withLock(() => {
+          const fresh = ctx.store.state();
+          if (!fresh.items[it.id]?.queued) return false;
+          const now = Date.now();
+          const a = fresh.agents[ctx.me];
+          const events = [];
+          if (ctx.me !== HUMAN && (!a || a.leftAt || !a.joinedAt)) {
+            events.push(makeEvent(fresh, 'agent.join', ctx.me, {
+              agent: { id: ctx.me, name: a?.name || (ctx.me.startsWith('wt-') ? ctx.me.slice(3) : undefined), kind: agentKind(ctx.me), model: process.env.QUEUEBOX_MODEL || '', where: whereAmI(), worktree: worktreeHere()?.path || '' },
+              task: '',
+            }, now));
+          }
+          events.push(
+            makeEvent(fresh, 'item.update', ctx.me, { item: it.id, status: 'doing', assignee: ctx.me, note: 'taken from the queue' }, now),
+            makeEvent(fresh, 'agent.status', ctx.me, { task: `${it.id}: ${it.title}`, status: 'working' }, now),
+          );
+          for (const e of events) {
+            const why = checkEvent(fresh, e, now);
+            if (why) throw new Refusal(why);
+          }
+          fs.mkdirSync(ctx.store.live, { recursive: true });
+          let needsNewline = false;
+          try {
+            const sz = fs.statSync(ctx.store.eventsPath).size;
+            if (sz > 0) {
+              const fd = fs.openSync(ctx.store.eventsPath, 'r');
+              try {
+                const b = Buffer.alloc(1);
+                fs.readSync(fd, b, 0, 1, sz - 1);
+                needsNewline = b[0] !== 10;
+              } finally {
+                fs.closeSync(fd);
+              }
+            }
+          } catch {
+            // No log yet.
+          }
+          const prefix = needsNewline ? '\n' : '';
+          fs.appendFileSync(ctx.store.eventsPath, prefix + events.map((e) => JSON.stringify(e)).join('\n') + '\n');
+          return true;
+        });
+        if (!claimed) throw new Refusal(`${it.id} was just taken from the queue by someone else.`);
+        ctx.state = ctx.store.state();
+      } else {
+        await commit(ctx, [...joinIfNeeded(ctx), ev(ctx, 'item.update', { item: it.id, status: 'doing', assignee: ctx.me, note: 'taken from the queue' }), ev(ctx, 'agent.status', { task: `${it.id}: ${it.title}`, status: 'working' })]);
+      }
       return out(ctx, `Took ${it.id} from the queue: ${it.title}\nIt has no block yet. File it properly (\`qb item ${it.id} --block <block>\`, and \`qb task\` or \`qb bug\` for more), then do it; or return it with \`qb queue ${it.id}\` and a \`qb note\` saying why.`, { block: null, items: [it.id] });
     }
     const b = ctx.state.blocks[q.block];
@@ -344,7 +435,7 @@ const commands = {
     if (!a) return out(ctx, `You (${ctx.me}) haven't joined. \`qb join --name <name> --task "<task>"\`.`, null);
     const lines = [
       `${a.name} (${a.id}) is ${shownPresence(ctx.state, a.id, ctx.now)}.${a.task ? ` Task: ${a.task}` : ''}`,
-      a.held.length ? `Holding: ${a.held.map((id) => `${blockMeta(ctx.state, id).name} (${id})`).join(', ')}` : 'Holding nothing.',
+      a.held.length ? `Reserved: ${a.held.map((id) => `${blockMeta(ctx.state, id).name} (${id})`).join(', ')}` : 'Nothing reserved.',
       a.watching.length ? `Watching: ${a.watching.join(', ')}` : '',
       a.inbox.length ? `${a.inbox.length} unread message${a.inbox.length > 1 ? 's' : ''}: \`qb inbox\`` : '',
     ];
@@ -385,7 +476,7 @@ const commands = {
       const agent = resolveAgent(ctx, m[1]);
       if (agent === HUMAN) throw new Refusal('Suggest work for agents; the human takes what they like.');
       for (const id of m[2].split(',').map((x) => x.trim()).filter(Boolean)) {
-        if (!ctx.state.items[id]) throw new Refusal(`No item ${id}. \`qb show <block>\` lists a block's items.`);
+        if (!Object.hasOwn(ctx.state.items, id)) throw new Refusal(`No item ${id}. \`qb show <block>\` lists a block's items.`);
         plan.push({ agent, item: id });
       }
     }
@@ -397,7 +488,7 @@ const commands = {
 
   async item(ctx) {
     const [id, status] = ctx.pos;
-    const it = ctx.state.items[id];
+    const it = Object.hasOwn(ctx.state.items, id) ? ctx.state.items[id] : null;
     if (!it) throw new Refusal(`No item ${id}. \`qb show <block>\` lists a block's items.`);
     // delete: an item filed by mistake goes away (the person, or whoever filed it). Done and wontfix close real work.
     if (status === 'delete') {
@@ -447,7 +538,7 @@ const commands = {
       const q = queueEntries(ctx.state);
       return out(ctx, q.length ? q.map((e, i) => `#${i + 1} ${e.kind === 'item' ? `${e.item} ${ctx.state.items[e.item].title}${e.block ? `, in ${blockMeta(ctx.state, e.block).name}` : ', no block yet'}` : `${blockMeta(ctx.state, e.block).name} (${e.block}), the whole block${e.note ? `: ${e.note}` : ''}`}`).join('\n') : 'The queue is empty.', q);
     }
-    const it = ctx.state.items[ctx.pos[0]];
+    const it = Object.hasOwn(ctx.state.items, ctx.pos[0]) ? ctx.state.items[ctx.pos[0]] : null;
     if (it) {
       // An item with no block goes back to the queue as it is, and stops being anyone's (B31).
       if (!it.block) {
@@ -462,7 +553,7 @@ const commands = {
     out(ctx, `Queued ${b.name}.`);
   },
   async unqueue(ctx) {
-    const it = ctx.state.items[ctx.pos[0]];
+    const it = Object.hasOwn(ctx.state.items, ctx.pos[0]) ? ctx.state.items[ctx.pos[0]] : null;
     if (it && !it.block) {
       if (!it.queued) throw new Refusal(`${it.id} isn't on the queue.`);
       await commit(ctx, [ev(ctx, 'block.unqueue', { item: it.id })]);
@@ -515,19 +606,47 @@ const commands = {
   },
 
   async log(ctx) {
-    const n = Number(ctx.flags.n || 30);
+    let n = 30;
+    if (ctx.flags.n !== undefined) {
+      if (typeof ctx.flags.n !== 'string' || !/^\d+$/.test(ctx.flags.n.trim()) || Number(ctx.flags.n.trim()) < 1) {
+        throw new Refusal('-n needs a positive integer.');
+      }
+      n = Number(ctx.flags.n.trim());
+    }
     const print = (events, state) => {
       for (const e of events) console.log(`${clock(e.ts)}  ${describeEvent(state, e)}`);
     };
     print(ctx.events.slice(-n), ctx.state);
     if (!ctx.flags.follow || ctx.store.kind !== 'local') return;
-    let seen = ctx.events.length;
+    let offset = 0;
+    try {
+      const buf = fs.readFileSync(ctx.store.eventsPath);
+      offset = buf.lastIndexOf(10) + 1;
+    } catch {
+      offset = 0;
+    }
     setInterval(() => {
-      const events = ctx.store.readEvents();
-      if (events.length > seen) {
-        const state = reduce(ctx.board, events);
-        print(events.slice(seen), state);
-        seen = events.length;
+      let fd;
+      try {
+        fd = fs.openSync(ctx.store.eventsPath, 'r');
+      } catch {
+        return;
+      }
+      try {
+        const size = fs.fstatSync(fd).size;
+        if (size < offset) offset = 0;
+        if (size > offset) {
+          const buf = Buffer.alloc(size - offset);
+          fs.readSync(fd, buf, 0, buf.length, offset);
+          const end = buf.lastIndexOf(10) + 1;
+          if (end > 0) {
+            const added = parseLines(buf, 0, end);
+            offset += end;
+            if (added.length) print(added, ctx.store.state());
+          }
+        }
+      } finally {
+        fs.closeSync(fd);
       }
     }, 700);
     await new Promise(() => {});
@@ -631,18 +750,22 @@ const commands = {
     const lines = [];
     const stale = [];
     const empty = [];
+    const ownedCounts = Object.create(null);
+    const unclaimed = [];
+    for (const f of files) {
+      const owner = blockForPath(index, f);
+      if (owner) ownedCounts[owner] = (ownedCounts[owner] || 0) + 1;
+      else unclaimed.push(f);
+    }
     for (const b of ctx.board.blocks) {
-      let owned = 0;
       for (const raw of b.paths || []) {
         for (const pat of expandBraces(raw)) {
           const re = globToRegExp(pat);
           if (!files.some((f) => re.test(f))) stale.push(`${b.id}: ${pat}`);
         }
       }
-      for (const f of files) if (blockForPath(index, f) === b.id) owned++;
-      if (!owned) empty.push(b.id);
+      if (!ownedCounts[b.id]) empty.push(b.id);
     }
-    const unclaimed = files.filter((f) => !blockForPath(index, f));
     const byDir = {};
     for (const f of unclaimed) {
       const d = f.includes('/') ? f.split('/').slice(0, 2).join('/') : '(top level)';
@@ -683,14 +806,45 @@ const commands = {
     if (unclaimed.length || empty.length || stale.length) process.exitCode = 1;
   },
 
-  async version() {
+  async version(ctx) {
     const pkg = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
-    console.log(`queuebox ${pkg.version}`);
+    if (ctx?.flags?.json) console.log(JSON.stringify({ name: pkg.name, version: pkg.version }));
+    else console.log(`queuebox ${pkg.version}`);
   },
 
   async serve(ctx) {
-    const { serve } = await import('./server.js');
-    await serve({ port: Number(ctx.flags.port || process.env.QUEUEBOX_PORT || 4477), host: ctx.flags.host || '127.0.0.1', open: !!ctx.flags.open });
+    const port = ctx.flags.port !== undefined
+      ? parsePort(ctx.flags.port, '--port')
+      : (process.env.QUEUEBOX_PORT !== undefined && process.env.QUEUEBOX_PORT !== ''
+        ? parsePort(process.env.QUEUEBOX_PORT, 'QUEUEBOX_PORT')
+        : 4477);
+    const host = ctx.flags.host !== undefined
+      ? (typeof ctx.flags.host === 'string' && ctx.flags.host.trim() ? ctx.flags.host.trim() : (() => { throw new Refusal('--host needs a hostname or IP address.'); })())
+      : '127.0.0.1';
+    let server = null;
+    let closing = false;
+    const closeServer = () => {
+      server.close(() => process.exit(0));
+      setTimeout(() => process.exit(0), 3000).unref();
+    };
+    const shutdown = () => {
+      if (closing) return;
+      closing = true;
+      if (server) closeServer();
+    };
+    process.on('SIGINT', shutdown);
+    process.on('SIGTERM', shutdown);
+    try {
+      const { serve } = await import('./server.js');
+      if (closing) process.exit(0);
+      server = await serve({ port, host, open: !!ctx.flags.open });
+    } catch (err) {
+      if (closing) process.exit(0);
+      process.off('SIGINT', shutdown);
+      process.off('SIGTERM', shutdown);
+      throw err;
+    }
+    if (closing) closeServer();
   },
 
   // A standalone page of this session: the page and its modules, the board, and the log, in one folder any static
@@ -723,6 +877,7 @@ const commands = {
   // One command for the human: a board if there isn't one, the Claude Code hooks, the server in the background,
   // the page in a browser. Safe to run again; it only does what's missing.
   async up(ctx) {
+    const port = ctx.flags.port !== undefined ? parsePort(ctx.flags.port, '--port') : undefined;
     const { execFileSync } = await import('node:child_process');
     const { ensureServer } = await import('./core/daemon.js');
     const { installHooks, hooksInstalled } = await import('./hooks/install.js');
@@ -753,7 +908,7 @@ const commands = {
       installHooks(checkout, 'install');
       lines.push(`  ✓ Claude Code  ${had ? 'hooked up' : 'hooked up just now'}: every session started here joins the board`);
     }
-    const srv = await ensureServer(boardDir, { port: ctx.flags.port ? Number(ctx.flags.port) : undefined });
+    const srv = await ensureServer(boardDir, { port });
     lines.push(`  ✓ Server       ${srv.started ? 'started' : 'already running'} in the background (pid ${srv.pid})`);
     if (ctx.flags['no-open']) lines.push(`  - Page         not opened (--no-open): ${srv.url}`);
     else {
@@ -837,30 +992,43 @@ function resolveAgent(ctx, q) {
   return hit.id;
 }
 
+function parseTimeout(raw) {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  const parsed = Number(s);
+  if (!s || !Number.isFinite(parsed) || parsed <= 0) {
+    throw new Refusal('--timeout needs a positive number of minutes.');
+  }
+  return parsed;
+}
+
 async function fileItem(ctx, kind) {
   const title = words(ctx.pos);
   if (!title) throw new Refusal(`\`qb ${kind === 'question' ? 'ask' : kind} "<title>" [--block <block>]\``);
   const block = ctx.flags.block ? needBlock(ctx, ctx.flags.block).id : defaultBlock(ctx);
+  const timeoutMin = kind === 'question' && ctx.flags.wait
+    ? (ctx.flags.timeout !== undefined ? parseTimeout(ctx.flags.timeout) : 30)
+    : null;
   const item = { kind, title, block, detail: typeof ctx.flags.detail === 'string' ? ctx.flags.detail : '' };
   // Filing doesn't put the filer on the board (one can file from another repository's session); asking does,
   // since the asker waits on the answer.
   const [e] = await commit(ctx, [...(kind === 'question' ? joinIfNeeded(ctx) : []), ev(ctx, 'item.add', { item })]).then((evs) => evs.filter((x) => x.type === 'item.add'));
   const where = block ? ` in ${blockMeta(ctx.state, block).name}` : '';
-  if (kind === 'question' && ctx.flags.wait) return waitForAnswer(ctx, e.item, where);
+  if (kind === 'question' && ctx.flags.wait) return waitForAnswer(ctx, e.item, where, timeoutMin);
   const after = kind === 'question' ? ' The human sees it on the board; `qb inbox` shows the answer.' : '';
   out(ctx, `Filed ${e.item.id}${where}.${after}`, e.item);
 }
 
 // `qb ask --wait [--timeout <minutes>]`: for agents without hooks, block until the person answers (or closes) the
 // question, then print the answer and mark it read. Past the timeout (30 min by default) it gives up and says so.
-async function waitForAnswer(ctx, q, where) {
-  const minutes = Number(ctx.flags.timeout) > 0 ? Number(ctx.flags.timeout) : 30;
+async function waitForAnswer(ctx, q, where, timeoutMin = null) {
+  const minutes = timeoutMin ?? (ctx.flags.timeout !== undefined ? parseTimeout(ctx.flags.timeout) : 30);
   const until = Date.now() + minutes * 60_000;
   const pollMs = Number(process.env.QUEUEBOX_POLL_MS) || 2000;
   if (!ctx.flags.json) console.log(`Filed ${q.id}${where}. Waiting up to ${minutes} min for the answer...`);
   for (;;) {
     await new Promise((r) => setTimeout(r, pollMs));
-    const st = ctx.store.kind === 'local' ? ctx.store.state() : await remoteStore(process.env.QUEUEBOX_URL).state();
+    const remoteUrl = ctx.flags.url || process.env.QUEUEBOX_URL;
+    const st = ctx.store.kind === 'local' ? ctx.store.state() : await remoteStore(remoteUrl).state();
     const it = st.items[q.id];
     if (it && it.status !== 'open') {
       const msg = st.agents[ctx.me]?.inbox.find((m) => m.text.startsWith(`Answer to ${q.id} `));
@@ -960,12 +1128,77 @@ Add --json to any command for machine-readable output.`;
 
 // ---------------------------------------------------------------------------------------------
 
+function levenshtein(a, b) {
+  const m = a.length;
+  const n = b.length;
+  const dp = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const tmp = dp[j];
+      dp[j] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[j], dp[j - 1]);
+      prev = tmp;
+    }
+  }
+  return dp[n];
+}
+
+export function suggestCommand(input) {
+  const s = String(input || '').toLowerCase();
+  if (!s) return null;
+  let best = null;
+  let bestDist = Infinity;
+  const maxDist = Math.max(2, Math.floor(s.length / 2));
+  for (const name of Object.keys(commands)) {
+    const d = levenshtein(s, name);
+    if (d < bestDist && d <= maxDist) {
+      bestDist = d;
+      best = name;
+    }
+  }
+  return best;
+}
+
+function parsePort(raw, label = '--port') {
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw.trim())) {
+    throw new Refusal(`${label} needs an integer port between 0 and 65535.`);
+  }
+  const n = Number(raw.trim());
+  if (!Number.isSafeInteger(n) || n < 0 || n > 65535) {
+    throw new Refusal(`${label} must be between 0 and 65535 (got ${raw.trim()}).`);
+  }
+  return n;
+}
+
 async function main() {
   const { cmd, pos, flags } = parse(process.argv.slice(2));
-  const fn = commands[cmd];
+  if (flags.help) {
+    if (cmd !== 'board' && Object.hasOwn(commands, cmd)) {
+      const lines = HELP.split('\n').filter((l) => new RegExp(`\\bqb\\s+${cmd}\\b`).test(l));
+      if (lines.length) {
+        console.log(lines.join('\n'));
+        return;
+      }
+    }
+    return commands.help({ pos, flags });
+  }
+  if (flags.version) return commands.version({ pos, flags });
+  const fn = Object.hasOwn(commands, cmd) ? commands[cmd] : null;
   if (!fn) {
-    console.error(`qb: no command "${cmd}". \`qb help\` lists them.`);
+    const suggestion = suggestCommand(cmd);
+    const msg = suggestion
+      ? `Unknown command "${cmd}". Did you mean "${suggestion}"? \`qb help\` lists all commands.`
+      : `Unknown command "${cmd}". \`qb help\` lists all commands.`;
+    if (flags.json) console.log(JSON.stringify({ error: msg }));
+    else console.error(`qb: ${msg}`);
     process.exit(2);
+  }
+  for (const [k, v] of Object.entries(flags)) {
+    if (v === true && VALUE_FLAGS.has(k)) {
+      const flagName = k.length === 1 ? `-${k}` : `--${k}`;
+      throw new Refusal(`${flagName} requires a value.`);
+    }
   }
   if (cmd === 'help' || cmd === 'init' || cmd === 'version' || cmd === 'up' || cmd === 'down') return fn({ pos, flags });
   const ctx = await context(flags);
@@ -973,15 +1206,27 @@ async function main() {
   await fn(ctx);
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+let isMain = false;
+if (process.argv[1]) {
+  try {
+    isMain = fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    isMain = path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  }
+}
+
 if (isMain) {
+  let wantJson = false;
+  try {
+    wantJson = Boolean(parse(process.argv.slice(2)).flags.json);
+  } catch {
+    // Ignore parse errors and default to human-readable stderr output.
+  }
   main().catch((err) => {
-    if (err instanceof Refusal) {
-      console.error(`qb: ${err.message}`);
-      process.exit(3);
-    }
-    console.error(`qb: ${err.message}`);
-    process.exit(1);
+    const code = err instanceof Refusal ? 3 : 1;
+    if (wantJson) console.log(JSON.stringify({ error: err.message }));
+    else console.error(`qb: ${err.message}`);
+    process.exit(code);
   });
 }
 

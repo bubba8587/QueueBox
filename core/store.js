@@ -127,25 +127,49 @@ export function openStore(boardDir = findBoardDir(), { cwd = process.cwd(), lock
     return parseLines(buf, 0, buf.lastIndexOf(10) + 1);
   }
 
+  function tryAcquireLock(mine) {
+    try {
+      fs.writeFileSync(lockPath, mine, { flag: 'wx' });
+      return true;
+    } catch (err) {
+      if (err.code === 'EEXIST') return false;
+      throw err;
+    }
+  }
+
   function withLock(fn) {
     fs.mkdirSync(live, { recursive: true });
     const nonce = crypto.randomBytes(9).toString('hex');
     const mine = JSON.stringify({ pid: process.pid, host: os.hostname(), nonce, ts: Date.now() });
     const deadline = Date.now() + lockWaitMs;
     for (;;) {
-      try {
-        fs.writeFileSync(lockPath, mine, { flag: 'wx' });
-        break;
-      } catch (err) {
-        if (err.code !== 'EEXIST') throw err;
-        // Breaking a stale lock retries at once, but never past the deadline (a rename that keeps failing can't spin).
-        if (breakIfStale() && Date.now() <= deadline) continue;
-        if (Date.now() > deadline) throw new Error(`The board is locked (${lockPath}) by a process that is still running. If no qb command or hook is, delete that file.`);
-        pause(10);
-      }
+      if (tryAcquireLock(mine)) break;
+      // Breaking a stale lock retries at once, but never past the deadline (a rename that keeps failing can't spin).
+      if (breakIfStale() && Date.now() <= deadline) continue;
+      if (Date.now() > deadline) throw new Error(`The board is locked (${lockPath}) by a process that is still running. If no qb command or hook is, delete that file.`);
+      pause(10);
     }
     try {
       return fn();
+    } finally {
+      release(nonce);
+    }
+  }
+
+  // Non-blocking lock for the HTTP server: backs off with setTimeout instead of Atomics.wait so the event loop stays free.
+  async function withLockAsync(fn) {
+    fs.mkdirSync(live, { recursive: true });
+    const nonce = crypto.randomBytes(9).toString('hex');
+    const mine = JSON.stringify({ pid: process.pid, host: os.hostname(), nonce, ts: Date.now() });
+    const deadline = Date.now() + lockWaitMs;
+    for (;;) {
+      if (tryAcquireLock(mine)) break;
+      if (breakIfStale() && Date.now() <= deadline) continue;
+      if (Date.now() > deadline) throw new Error(`The board is locked (${lockPath}) by a process that is still running. If no qb command or hook is, delete that file.`);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    try {
+      return await fn();
     } finally {
       release(nonce);
     }
@@ -175,9 +199,29 @@ export function openStore(boardDir = findBoardDir(), { cwd = process.cwd(), lock
     }
   }
 
+  function cleanStaleDoneMarkers() {
+    const prefix = `${path.basename(lockPath)}.done-`;
+    const now = Date.now();
+    try {
+      for (const name of fs.readdirSync(live)) {
+        if (!name.startsWith(prefix)) continue;
+        const p = path.join(live, name);
+        try {
+          const st = fs.statSync(p);
+          if (now - st.mtimeMs > LOCK_MAX_MS) fs.rmSync(p, { force: true });
+        } catch {
+          // Disappeared or inaccessible; ignore.
+        }
+      }
+    } catch {
+      // Live dir unreadable; ignore.
+    }
+  }
+
   // Removes the lock when its holder is gone (a dead process on this machine) or it is very old, and says
   // whether it did. It is moved aside before it is removed, so a lock taken in the meantime is put back.
   function breakIfStale() {
+    cleanStaleDoneMarkers();
     let st;
     try {
       st = fs.statSync(lockPath);
@@ -220,6 +264,8 @@ export function openStore(boardDir = findBoardDir(), { cwd = process.cwd(), lock
   // The resolved board, rebuilt when the config or an item source changes on disk.
   let boardCache = null;
   let boardKey = '';
+  let boardStatKey = '';
+  let cachedSourceFiles = [];
   function board(opts) {
     if (opts) return resolveBoard({ root: home, readConfig }, opts);
     const key = sourceStamp();
@@ -230,19 +276,35 @@ export function openStore(boardDir = findBoardDir(), { cwd = process.cwd(), lock
     return boardCache;
   }
   function sourceStamp() {
-    const files = [boardPath];
+    let bStatKey = '0:0:0:0';
     try {
-      for (const s of readConfig().sources || []) if (s.file) files.push(path.join(home, s.file));
+      const st = fs.statSync(boardPath, { bigint: true });
+      bStatKey = `${st.ino}:${st.mtimeNs}:${st.ctimeNs}:${st.size}`;
     } catch {
-      // A config that doesn't parse throws in readConfig below, with its own message.
+      boardStatKey = '';
+      cachedSourceFiles = [];
     }
-    return files.map((f) => {
+    if (bStatKey !== '0:0:0:0' && bStatKey !== boardStatKey) {
       try {
-        return fs.statSync(f).mtimeMs;
+        const cfg = readConfig();
+        cachedSourceFiles = (cfg.sources || []).filter((s) => s.file).map((s) => path.join(home, s.file));
+        boardStatKey = bStatKey;
       } catch {
-        return 0;
+        // A config that doesn't parse throws in readConfig below, with its own message.
+        boardStatKey = '';
+        cachedSourceFiles = [];
       }
-    }).join('|');
+    }
+    const parts = [bStatKey];
+    for (const f of cachedSourceFiles) {
+      try {
+        const st = fs.statSync(f, { bigint: true });
+        parts.push(`${st.ino}:${st.mtimeNs}:${st.ctimeNs}:${st.size}`);
+      } catch {
+        parts.push('0:0:0:0');
+      }
+    }
+    return parts.join('|');
   }
 
   // The fold, kept current: the state at a byte offset of the log, moved forward by reading only what was
@@ -294,6 +356,69 @@ export function openStore(boardDir = findBoardDir(), { cwd = process.cwd(), lock
     }
   }
 
+  function writeBoardLocked(op, actor, now) {
+    const before = current();
+    // A split drafts its parts from the files, and any split is checked against them.
+    const files = op?.op === 'split' ? gitFiles(home) : null;
+    let plan;
+    try {
+      plan = planBoardOp(readConfig(), op, { state: before, actor, files });
+    } catch (err) {
+      if (err && typeof err === 'object' && 'code' in err && !(err instanceof Error)) throw Object.assign(new Error(err.message), { code: err.code, refused: true });
+      throw err;
+    }
+    let prevBytes = null;
+    try {
+      prevBytes = fs.readFileSync(boardPath);
+    } catch {
+      prevBytes = null;
+    }
+    const tmp = `${boardPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    let renamed = false;
+    try {
+      fs.writeFileSync(tmp, `${JSON.stringify(plan.board, null, 2)}\n`);
+      fs.renameSync(tmp, boardPath);
+      renamed = true;
+    } finally {
+      if (!renamed) {
+        try {
+          fs.rmSync(tmp, { force: true });
+        } catch {
+          // Best-effort cleanup of temp file.
+        }
+      }
+    }
+    // The fold starts over on the new board.
+    boardCache = null;
+    boardStatKey = '';
+    cachedSourceFiles = [];
+    fold = null;
+    try {
+      const e = makeEvent(current(), 'board.change', actor, { change: { ...op }, remap: plan.remap, summary: plan.summary }, now);
+      const res = appendLocked([e], now);
+      return { board: plan.board, event: res.events[0], state: res.state, summary: plan.summary };
+    } catch (err) {
+      if (prevBytes !== null) {
+        const rollbackTmp = `${boardPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.rollback.tmp`;
+        try {
+          fs.writeFileSync(rollbackTmp, prevBytes);
+          fs.renameSync(rollbackTmp, boardPath);
+        } catch {
+          try {
+            fs.rmSync(rollbackTmp, { force: true });
+          } catch {
+            // Best-effort cleanup.
+          }
+        }
+      }
+      boardCache = null;
+      boardStatKey = '';
+      cachedSourceFiles = [];
+      fold = null;
+      throw err;
+    }
+  }
+
   return {
     kind: 'local',
     boardDir,
@@ -307,6 +432,7 @@ export function openStore(boardDir = findBoardDir(), { cwd = process.cwd(), lock
     readEvents,
     board,
     withLock,
+    withLockAsync,
     load() {
       const b = board();
       return { board: b, events: readEvents() };
@@ -319,31 +445,17 @@ export function openStore(boardDir = findBoardDir(), { cwd = process.cwd(), lock
     commit(events, now = Date.now()) {
       return withLock(() => appendLocked(events, now));
     },
+    commitAsync(events, now = Date.now()) {
+      return withLockAsync(() => appendLocked(events, now));
+    },
     // Reshape the board (core/board-ops.js): under the lock, read board.json, apply the change to the state as it
     // stands, validate, write it whole (a temporary file renamed over it), then log a board.change event. Throws a
     // refusal ({ code, message, refused: true }) and writes nothing when the change isn't allowed.
     writeBoard(op, actor = HUMAN, now = Date.now()) {
-      return withLock(() => {
-        const before = current();
-        // A split drafts its parts from the files, and any split is checked against them.
-        const files = op?.op === 'split' ? gitFiles(home) : null;
-        let plan;
-        try {
-          plan = planBoardOp(readConfig(), op, { state: before, actor, files });
-        } catch (err) {
-          if (err && typeof err === 'object' && 'code' in err && !(err instanceof Error)) throw Object.assign(new Error(err.message), { code: err.code, refused: true });
-          throw err;
-        }
-        const tmp = `${boardPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-        fs.writeFileSync(tmp, `${JSON.stringify(plan.board, null, 2)}\n`);
-        fs.renameSync(tmp, boardPath);
-        // The fold starts over on the new board.
-        boardCache = null;
-        fold = null;
-        const e = makeEvent(current(), 'board.change', actor, { change: { ...op }, remap: plan.remap, summary: plan.summary }, now);
-        const res = appendLocked([e], now);
-        return { board: plan.board, event: res.events[0], state: res.state, summary: plan.summary };
-      });
+      return withLock(() => writeBoardLocked(op, actor, now));
+    },
+    writeBoardAsync(op, actor = HUMAN, now = Date.now()) {
+      return withLockAsync(() => writeBoardLocked(op, actor, now));
     },
   };
 
@@ -353,10 +465,13 @@ export function openStore(boardDir = findBoardDir(), { cwd = process.cwd(), lock
     // A crashed writer can leave half a line; ending it here keeps the next event on a line of its own.
     if (!endsInNewline()) fs.appendFileSync(eventsPath, '\n');
     const fresh = current();
+    const deleted = new Set(fresh.deleted || []);
     const ok = [];
     try {
       for (let e of events) {
-        if (e.type === 'item.add' && fresh.items[e.item?.id]) e = makeEvent(fresh, e.type, e.by, { ...e, item: { ...e.item, id: undefined } }, e.ts);
+        if (e.type === 'item.add' && e.item?.id && (fresh.items[e.item.id] || deleted.has(e.item.id))) {
+          e = makeEvent(fresh, e.type, e.by, { ...e, item: { ...e.item, id: undefined } }, e.ts);
+        }
         const why = checkEvent(fresh, e, now);
         if (why) {
           const err = new Error(why);
@@ -364,6 +479,7 @@ export function openStore(boardDir = findBoardDir(), { cwd = process.cwd(), lock
           throw err;
         }
         apply(fresh, e);
+        if (e.type === 'item.delete' && e.item) deleted.add(e.item);
         ok.push(e);
       }
       if (ok.length) {
@@ -420,36 +536,65 @@ export function parseLines(buf, from, to) {
 }
 
 // The same surface over HTTP, for agents on another machine (`QUEUEBOX_URL`).
-export function remoteStore(url, token = process.env.QUEUEBOX_TOKEN) {
+export function remoteStore(url, token = process.env.QUEUEBOX_TOKEN, { timeoutMs = 15_000 } = {}) {
   const base = url.replace(/\/$/, '');
   const headers = { 'content-type': 'application/json', 'x-queuebox': '1', ...(token ? { authorization: `Bearer ${token}` } : {}) };
   let cached = null;
+
+  async function parseResponse(res) {
+    const text = await res.text();
+    let body = null;
+    if (text) {
+      try {
+        body = JSON.parse(text);
+      } catch {
+        body = null;
+      }
+    }
+    if (!res.ok) {
+      const snippet = !body && text ? text.trim().slice(0, 200) : '';
+      const msg = body?.error || `The board answered HTTP ${res.status}${snippet ? `: ${snippet}` : ''}.`;
+      const err = new Error(msg);
+      err.status = res.status;
+      err.refused = res.status === 409;
+      throw err;
+    }
+    if (body === null) {
+      const err = new Error(`The board answered HTTP ${res.status} with non-JSON body.`);
+      err.status = res.status;
+      throw err;
+    }
+    return body;
+  }
+
   return {
     kind: 'remote',
     root: process.cwd(),
-    async load() {
-      if (cached) return cached;
-      const [board, events] = await Promise.all([
-        fetch(`${base}/api/board`, { headers }).then((r) => r.json()),
-        fetch(`${base}/api/events`, { headers }).then((r) => r.json()),
+    async load({ refresh = false } = {}) {
+      if (cached && !refresh) return cached;
+      const [boardRes, eventsRes] = await Promise.all([
+        fetch(`${base}/api/board`, { headers, signal: AbortSignal.timeout(timeoutMs) }),
+        fetch(`${base}/api/events`, { headers, signal: AbortSignal.timeout(timeoutMs) }),
       ]);
+      const [board, events] = await Promise.all([parseResponse(boardRes), parseResponse(eventsRes)]);
       cached = { board, events };
       return cached;
     },
-    async state() {
-      const { board, events } = await this.load();
+    async state(opts) {
+      const { board, events } = await this.load(opts);
       return reduce(board, events);
     },
     async commit(events) {
-      const res = await fetch(`${base}/api/commit`, { method: 'POST', headers, body: JSON.stringify({ events }) });
-      const body = await res.json();
-      if (!res.ok) {
-        const err = new Error(body.error || `The board answered ${res.status}.`);
-        err.refused = res.status === 409;
-        throw err;
-      }
+      const res = await fetch(`${base}/api/commit`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ events }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      const body = await parseResponse(res);
+      const hadCache = !!cached;
       const { board, events: before } = await this.load();
-      cached.events = [...before, ...body.accepted];
+      if (hadCache) cached.events = [...before, ...body.accepted];
       return { state: reduce(board, cached.events), events: body.accepted };
     },
   };

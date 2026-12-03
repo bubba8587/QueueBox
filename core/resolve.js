@@ -31,10 +31,22 @@ export function resolveBoard(store, { items = true, files = false, samples = 0 }
     sources: config.sources || [],
   };
   if (items) {
+    const rootAbs = path.resolve(store.root);
+    let rootReal = rootAbs;
+    try {
+      rootReal = fs.realpathSync(rootAbs);
+    } catch {
+      // Keep resolved path if root does not exist on disk yet.
+    }
     for (const src of board.sources) {
       if (src.type !== 'markdown-checklist') continue;
       try {
-        const text = fs.readFileSync(path.join(store.root, src.file), 'utf8');
+        if (typeof src.file !== 'string' || !src.file) continue;
+        const resolved = path.resolve(rootAbs, src.file);
+        if (!resolved.startsWith(rootAbs + path.sep)) continue;
+        const real = fs.realpathSync(resolved);
+        if (!real.startsWith(rootReal + path.sep)) continue;
+        const text = fs.readFileSync(real, 'utf8');
         board.items.push(...importChecklist(text, src, board));
       } catch {
         // A source that went missing imports nothing; the board still loads.

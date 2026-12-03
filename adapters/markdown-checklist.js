@@ -9,10 +9,12 @@
 import { hash } from '../core/model.js';
 
 export function importChecklist(text, src, board) {
-  const lines = text.split('\n');
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const items = [];
   let heading = '';
   let cur = null;
+  let fenceChar = '';
+  let fenceLen = 0;
   const flush = () => {
     if (!cur) return;
     items.push(finish(cur, src, board));
@@ -20,6 +22,21 @@ export function importChecklist(text, src, board) {
   };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+    if (fenceChar) {
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (close && close[1][0] === fenceChar && close[1].length >= fenceLen) {
+        fenceChar = '';
+        fenceLen = 0;
+      }
+      continue;
+    }
+    const open = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (open && (open[1][0] === '~' || !open[2].includes('`'))) {
+      flush();
+      fenceChar = open[1][0];
+      fenceLen = open[1].length;
+      continue;
+    }
     const h = /^##\s+(.*)$/.exec(line);
     if (h) {
       flush();
@@ -32,7 +49,7 @@ export function importChecklist(text, src, board) {
       cur = { heading, text: m[1], line: i + 1 };
       continue;
     }
-    if (cur && /^\s{2,}\S/.test(line) && !/^\s*[-*]\s+\[[ x]\]/.test(line)) cur.text += ` ${line.trim()}`;
+    if (cur && /^\s{2,}\S/.test(line) && !/^\s*[-*]\s+\[[ xX]\]/.test(line)) cur.text += ` ${line.trim()}`;
     else if (cur && (!line.trim() || /^\S/.test(line))) flush();
   }
   flush();

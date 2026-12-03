@@ -6,20 +6,53 @@
 // Matching ignores case. When several blocks claim a path, the most specific pattern wins: an
 // exact path beats any wildcard, and a longer literal part beats a shorter one.
 
+export const MAX_BRACE_EXPANSIONS = 256;
+export const MAX_BRACE_DEPTH = 5;
+export const MAX_BRACE_GROUPS = 64;
+
 export function expandBraces(pattern) {
-  const open = pattern.indexOf('{');
-  if (open < 0) return [pattern];
   let depth = 0;
-  for (let i = open; i < pattern.length; i++) {
-    if (pattern[i] === '{') depth++;
-    else if (pattern[i] === '}' && --depth === 0) {
-      const head = pattern.slice(0, open);
-      const tail = pattern.slice(i + 1);
-      const parts = splitTop(pattern.slice(open + 1, i));
-      return parts.flatMap((p) => expandBraces(head + p + tail));
+  let groups = 0;
+  for (let i = 0; i < pattern.length; i++) {
+    if (pattern[i] === '{') {
+      if (++groups > MAX_BRACE_GROUPS) {
+        throw new Error(`Glob brace groups exceed maximum (${MAX_BRACE_GROUPS}).`);
+      }
+      if (++depth > MAX_BRACE_DEPTH) {
+        throw new Error(`Glob brace nesting exceeds maximum depth (${MAX_BRACE_DEPTH}).`);
+      }
+    } else if (pattern[i] === '}') {
+      if (depth > 0) depth--;
     }
   }
-  return [pattern];
+  const results = [];
+  function expand(pat) {
+    const open = pat.indexOf('{');
+    if (open < 0) {
+      results.push(pat);
+      if (results.length > MAX_BRACE_EXPANSIONS) {
+        throw new Error(`Glob brace expansion exceeds maximum (${MAX_BRACE_EXPANSIONS} patterns).`);
+      }
+      return;
+    }
+    let d = 0;
+    for (let i = open; i < pat.length; i++) {
+      if (pat[i] === '{') d++;
+      else if (pat[i] === '}' && --d === 0) {
+        const head = pat.slice(0, open);
+        const tail = pat.slice(i + 1);
+        const parts = splitTop(pat.slice(open + 1, i));
+        for (const p of parts) expand(head + p + tail);
+        return;
+      }
+    }
+    results.push(pat);
+    if (results.length > MAX_BRACE_EXPANSIONS) {
+      throw new Error(`Glob brace expansion exceeds maximum (${MAX_BRACE_EXPANSIONS} patterns).`);
+    }
+  }
+  expand(pattern);
+  return results;
 }
 
 function splitTop(body) {
@@ -40,23 +73,88 @@ function splitTop(body) {
 
 const SPECIAL = /[.+^$()|[\]\\]/g;
 
+// Non-backtracking DP matcher for globs with multiple wildcards, preventing ReDoS in O(P * S) time.
+function matchGlobDP(tokens, input) {
+  const s = String(input).toLowerCase();
+  const n = s.length;
+  let dp = new Uint8Array(n + 1);
+  dp[0] = 1;
+  for (let t = 0; t < tokens.length; t++) {
+    const tok = tokens[t];
+    const next = new Uint8Array(n + 1);
+    if (tok === '**/') {
+      let seen = false;
+      for (let j = 0; j <= n; j++) {
+        if (dp[j]) {
+          seen = true;
+          next[j] = 1;
+        }
+        if (seen && j > 0 && s.charCodeAt(j - 1) === 47) next[j] = 1;
+      }
+    } else if (tok === '**') {
+      let seen = false;
+      for (let j = 0; j <= n; j++) {
+        if (dp[j]) seen = true;
+        if (seen) next[j] = 1;
+      }
+    } else if (tok === '*') {
+      let active = false;
+      for (let j = 0; j <= n; j++) {
+        if (j > 0 && s.charCodeAt(j - 1) === 47) active = false;
+        if (dp[j]) active = true;
+        if (active) next[j] = 1;
+      }
+    } else if (tok === '?') {
+      for (let j = 0; j < n; j++) {
+        if (dp[j] && s.charCodeAt(j) !== 47) next[j + 1] = 1;
+      }
+    } else {
+      const code = tok.charCodeAt(0);
+      for (let j = 0; j < n; j++) {
+        if (dp[j] && s.charCodeAt(j) === code) next[j + 1] = 1;
+      }
+    }
+    dp = next;
+  }
+  return dp[n] === 1;
+}
+
 export function globToRegExp(glob) {
   let g = glob.trim().replace(/^\.\//, '');
   if (g.endsWith('/')) g += '**';
+  // Collapse consecutive wildcards and repeated **/ segments to avoid redundant backtracking.
+  g = g.replace(/\*{3,}/g, '**').replace(/(?:\*\*\/)+/g, '**/').replace(/\*\*\/\*\*/g, '**');
   const anywhere = !g.includes('/');
+  const tokens = anywhere ? ['**/'] : [];
+  let wildcards = anywhere ? 1 : 0;
   let re = '';
   for (let i = 0; i < g.length; i++) {
     const ch = g[i];
     if (ch === '*') {
+      wildcards++;
       if (g[i + 1] === '*') {
         const slashAfter = g[i + 2] === '/';
         re += slashAfter ? '(?:.*/)?' : '.*';
+        tokens.push(slashAfter ? '**/' : '**');
         i += slashAfter ? 2 : 1;
-      } else re += '[^/]*';
-    } else if (ch === '?') re += '[^/]';
-    else re += ch.replace(SPECIAL, '\\$&');
+      } else {
+        re += '[^/]*';
+        tokens.push('*');
+      }
+    } else if (ch === '?') {
+      re += '[^/]';
+      tokens.push('?');
+    } else {
+      re += ch.replace(SPECIAL, '\\$&');
+      tokens.push(ch.toLowerCase());
+    }
   }
-  return new RegExp(`^${anywhere ? '(?:.*/)?' : ''}${re}$`, 'i');
+  const regex = new RegExp(`^${anywhere ? '(?:.*/)?' : ''}${re}$`, 'i');
+  // Use polynomial-time DP matching when multiple wildcards could otherwise backtrack exponentially.
+  if (wildcards >= 2) {
+    regex.test = (str) => matchGlobDP(tokens, str);
+  }
+  return regex;
 }
 
 export function specificity(glob) {

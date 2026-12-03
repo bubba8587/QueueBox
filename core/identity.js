@@ -3,7 +3,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { HUMAN, safeId, worktreeAgentId } from './model.js';
+import { HUMAN, worktreeAgentId } from './model.js';
 
 // An explicit `--as`, then QUEUEBOX_AGENT, then a Claude Code session, then the worktree the command runs in
 // (any agent, on any model, that works in its own worktree is that worktree), then the person at the shell.

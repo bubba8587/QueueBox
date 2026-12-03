@@ -12,11 +12,12 @@
 //   Stop               the turn ended: the agent waits for the human's next prompt
 //   SessionEnd         leave the board, releasing what the agent held
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openStore, findBoardDir } from '../core/store.js';
-import { makeEvent, blockMeta, agentName, isStale, clock, itemCounts, queueEntries, HUMAN } from '../core/model.js';
+import { makeEvent, blockMeta, agentName, isStale, clock, itemCounts, queueEntries, safeId, HUMAN } from '../core/model.js';
 import { blockForPath, normalizePath } from '../core/glob.js';
 import { sessionAgentId, whereAmI, worktreeHere } from '../core/identity.js';
 import { lineCounts, testVerdict } from './lines.js';
@@ -325,30 +326,56 @@ function lastAssistantText(file) {
   return '';
 }
 
-function notesPath(store, me) {
-  return path.join(store.live, 'hooks', `${me}.json`);
+function notePrefix(me) {
+  const hash = crypto.createHash('sha256').update(String(me)).digest('hex').slice(0, 16);
+  return `${safeId(me).replace(/\.+/g, '_')}-${hash}@`;
 }
-function note(store, me, text) {
-  const p = notesPath(store, me);
-  fs.mkdirSync(path.dirname(p), { recursive: true });
-  let list = [];
-  try {
-    list = JSON.parse(fs.readFileSync(p, 'utf8'));
-  } catch {
-    // First note.
-  }
-  list.push(text);
-  fs.writeFileSync(p, JSON.stringify(list));
+
+export function note(store, me, text) {
+  const dir = path.join(store.live, 'hooks');
+  fs.mkdirSync(dir, { recursive: true });
+  const prefix = notePrefix(me);
+  const stamp = String(Date.now()).padStart(15, '0');
+  const name = `${prefix}${stamp}-${process.pid}-${crypto.randomBytes(6).toString('hex')}.txt`;
+  const tmp = path.join(dir, `.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
+  const dest = path.join(dir, name);
+  fs.writeFileSync(tmp, String(text));
+  fs.renameSync(tmp, dest);
 }
-function takeNotes(store, me) {
-  const p = notesPath(store, me);
+
+export function takeNotes(store, me) {
+  const dir = path.join(store.live, 'hooks');
+  const prefix = notePrefix(me);
+  let files;
   try {
-    const list = JSON.parse(fs.readFileSync(p, 'utf8'));
-    fs.rmSync(p, { force: true });
-    return list.join('\n');
+    files = fs.readdirSync(dir).filter((f) => f.startsWith(prefix) && f.endsWith('.txt')).sort();
   } catch {
     return '';
   }
+  const notes = [];
+  for (const f of files) {
+    const p = path.join(dir, f);
+    const claimed = path.join(dir, `.claim-${process.pid}-${crypto.randomBytes(6).toString('hex')}-${f}`);
+    try {
+      fs.renameSync(p, claimed);
+    } catch {
+      // Another parallel hook already claimed this note.
+      continue;
+    }
+    try {
+      const text = fs.readFileSync(claimed, 'utf8');
+      if (text) notes.push(text);
+    } catch {
+      // Ignore unreadable claimed note.
+    } finally {
+      try {
+        fs.rmSync(claimed, { force: true });
+      } catch {
+        // Best-effort cleanup.
+      }
+    }
+  }
+  return notes.join('\n');
 }
 
 function relFile(root, file) {
@@ -388,16 +415,31 @@ function logError(live, err) {
   }
 }
 
-main()
-  .then((out) => {
-    if (out) process.stdout.write(JSON.stringify(out));
-  })
-  .catch((err) => {
-    try {
-      const dir = findBoardDir(process.cwd());
-      if (dir) logError(openStore(dir).live, err);
-    } catch {
-      // Nowhere to log; fail open regardless.
-    }
-  })
-  .finally(() => process.exit(0));
+let isMain = false;
+if (process.argv[1]) {
+  try {
+    isMain = fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    isMain = path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  }
+}
+
+if (isMain) {
+  main()
+    .then((out) => {
+      if (!out) return;
+      const payload = JSON.stringify(out);
+      return new Promise((resolve) => {
+        process.stdout.write(payload, () => resolve());
+      });
+    })
+    .catch((err) => {
+      try {
+        const dir = findBoardDir(process.cwd());
+        if (dir) logError(openStore(dir).live, err);
+      } catch {
+        // Nowhere to log; fail open regardless.
+      }
+    })
+    .finally(() => process.exit(0));
+}
