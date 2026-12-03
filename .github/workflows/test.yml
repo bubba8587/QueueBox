@@ -1,0 +1,35 @@
+# Every push and pull request runs the unit tests and the end-to-end suite on each Node QueueBox supports, and the
+# browser smoke test once. Playwright is installed here only: QueueBox itself has no dependencies.
+name: test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: git config --global user.name ci && git config --global user.email ci@example.invalid && git config --global init.defaultBranch main
+      - run: npm test
+      - run: npm run e2e
+
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save playwright && npx playwright install --with-deps chromium
+      # The smoke test skips without Playwright; here it must run, so a skip fails the job (bash: pipefail).
+      - shell: bash
+        run: npm run smoke | tee smoke.log && ! grep -q 'skipped' smoke.log
