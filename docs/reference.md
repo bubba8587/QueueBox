@@ -142,6 +142,6 @@ The page sends the same changes to `POST /api/board` (`{ "op": "split", "block":
 | `ui/` | the page: map, windows, timeline, inspector, drag and drop, tethers |
 | `ui/theme/` | Solenoid's theme kit, vendored; regenerated from Solenoid's `tools/solenoid-theme/sync.mjs`, not edited here |
 | `scripts/` | `qb init`'s drafter, the browser smoke test (`smoke.js`, on a board seeded from `test/fixtures/`, and the stress board), the stress board (`stress.js --keep` serves it: 20 agents, 5,000 items, 48,000 events) |
-| `test/` | `node --test test/*.test.js`; `fixtures/` holds a recorded session the smoke test and a try-out board start from |
+| `test/` | `node --test test/*.test.js`; `fixtures/` holds a recorded session the smoke test and a try-out board start from; `e2e/` is the end-to-end suite (`npm run e2e`), which drives the real CLI, server and hooks against throwaway repositories in four tiers: single features, boundaries and security, combinations, multi-agent workloads |
 
 The page's one font is Allo (Josh Puckett, SIL OFL 1.1), vendored in `ui/fonts/`, so it loads nothing from outside: tabular figures everywhere, and its disambiguation set where characters are compared (paths, ids, timers). The tab's [Q] mark is drawn in Allo Black in the accent.

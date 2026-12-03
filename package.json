@@ -28,7 +28,8 @@
   "scripts": {
     "serve": "node cli.js serve --open",
     "test": "node --test test/*.test.js",
-    "smoke": "node scripts/smoke.js"
+    "smoke": "node scripts/smoke.js",
+    "e2e": "node --test test/e2e/*.test.js"
   },
   "engines": {
     "node": ">=20"
