@@ -30,7 +30,7 @@
     "dev": "vite",
     "serve": "node cli.js serve --open",
     "test": "node --test test/*.test.js",
-    "smoke": "node scripts/smoke.js"
+    "smoke": "vite build --logLevel warn && node scripts/smoke.js"
   },
   "engines": {
     "node": ">=20"
