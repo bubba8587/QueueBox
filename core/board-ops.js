@@ -115,8 +115,10 @@ const OPS = {
     let children;
     if (op.into !== undefined) {
       if (!Array.isArray(op.into) || op.into.length < 2) refuse('invalid', 'A split needs at least two parts: into: [{ name, paths }, ...].');
+      const explicit = new Set(op.into.map((c) => c?.id).filter((id) => id !== undefined));
+      const reserved = new Set([...taken, ...explicit]);
       children = op.into.map((c, i) => ({
-        id: c?.id ?? freeId(taken, `${block.id}-${slug(c?.name || String(i + 1))}`),
+        id: c?.id !== undefined ? c.id : uniqueId(reserved, `${block.id}-${slug(c?.name || String(i + 1))}`),
         name: cleanName(c?.name),
         district: home,
         about: typeof c?.about === 'string' ? c.about : '',
@@ -419,8 +421,7 @@ function freeId(taken, base) {
   return id;
 }
 function uniqueId(taken, base) {
-  let id = base.slice(0, 80);
-  for (let n = 2; taken.has(id); n++) id = `${base.slice(0, 76)}-${n}`;
+  const id = freeId(taken, base);
   taken.add(id);
   return id;
 }

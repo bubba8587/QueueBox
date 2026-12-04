@@ -53,13 +53,17 @@ export function createTethers(ctx, svg, mapWrap, side) {
   }
 
   // Follow tiles while they fly between the map and a window.
+  let followUntil = 0;
+  let followFrame = 0;
   function follow(ms = 650) {
-    const until = performance.now() + ms;
+    followUntil = Math.max(followUntil, performance.now() + ms);
+    if (followFrame) return;
     const loop = () => {
+      followFrame = 0;
       draw();
-      if (performance.now() < until) requestAnimationFrame(loop);
+      if (performance.now() < followUntil) followFrame = requestAnimationFrame(loop);
     };
-    requestAnimationFrame(loop);
+    followFrame = requestAnimationFrame(loop);
   }
 
   const hover = (e) => {

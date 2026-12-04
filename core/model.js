@@ -640,7 +640,7 @@ export function apply(state, e) {
           unindexItem(state, it);
           it.queued = { pos: ++state.queueSeq, ts: e.ts, by: actor };
           // Back on the queue it is the team's: nobody's, and open.
-          if (it.assignee) it.assignee = null;
+          it.assignee = null;
           if (it.status === 'doing' || it.status === 'blocked') it.status = 'open';
           it.history.push({ ts: e.ts, by: actor, status: it.status, note: 'queued' });
           indexItem(state, it);
@@ -707,7 +707,9 @@ export function apply(state, e) {
       unindexItem(state, it);
       const before = it.status;
       const wasBlock = it.block;
-      for (const k of ['status', 'title', 'block', 'assignee', 'answer', 'detail']) if (e[k] !== undefined) it[k] = e[k];
+      for (const k of ['status', 'title', 'block', 'assignee', 'answer', 'detail']) {
+        if (e[k] !== undefined) it[k] = k === 'assignee' ? (e[k] || null) : e[k];
+      }
       // Work an agent takes up (it marks the item doing, or the person gives it the item) is its task line now (B8).
       const worker = e.assignee || (e.status === 'doing' && actor !== HUMAN ? actor : null);
       if (worker && worker !== HUMAN && state.agents[worker] && it.kind !== 'question' && it.kind !== 'suggestion' && it.status !== 'done' && it.status !== 'wontfix') state.agents[worker].task = `${it.id}: ${it.title}`;
@@ -1418,7 +1420,7 @@ export function findBlock(state, query) {
   return { error: `No block named "${query}". Closest: ${close.join(', ')}. \`qb blocks\` lists them all.`, suggestions: close };
 }
 
-function distance(a, b) {
+export function distance(a, b) {
   const m = a.length;
   const n = b.length;
   const row = Array.from({ length: n + 1 }, (_, j) => j);
@@ -1561,13 +1563,15 @@ export function checkEvent(state, e, now = Date.now()) {
         }
       } else if (e.item.plan !== undefined) return 'Only a suggestion carries a plan.';
       return null;
-    case 'item.update':
-      if (!state.items[e.item]) return `No item ${e.item}.`;
-      // Agents never reassign each other's work: only the human gives an item to someone else.
-      if (e.assignee !== undefined && !priv && e.assignee !== actor) return `Only the human assigns ${e.item} to someone else; suggest it with \`qb suggest\`.`;
-      if (e.assignee !== undefined && !priv && state.items[e.item].assignee && state.items[e.item].assignee !== actor) return `${e.item} is ${agentName(state, state.items[e.item].assignee)}'s; only the human moves it.`;
+    case 'item.update': {
+      const it = state.items[e.item];
+      if (!it) return `No item ${e.item}.`;
+      // Agents never reassign each other's work: only the human gives an item to someone else (an agent may drop its own).
+      if (e.assignee !== undefined && !priv && e.assignee !== actor && !((e.assignee === null || e.assignee === '') && it.assignee === actor)) return `Only the human assigns ${e.item} to someone else; suggest it with \`qb suggest\`.`;
+      if (e.assignee !== undefined && !priv && it.assignee && it.assignee !== actor) return `${e.item} is ${agentName(state, it.assignee)}'s; only the human moves it.`;
       if (e.block && !state.blocks[e.block]) return `No block named "${e.block}".`;
       return null;
+    }
     case 'merge.ready':
       if (!e.worktree) return 'Name the worktree that is ready.';
       if (e.ahead === 0) return `Nothing to merge: ${e.worktree} has no commits ahead of the base. Commit first, then mark it ready.`;
@@ -1737,7 +1741,7 @@ export function describeEvent(state, e) {
     case 'block.release':
       return `${who} released ${block(e.block)}${e.outcome ? ` (${e.outcome})` : ''}${e.note ? `: ${e.note}` : ''}${onBehalf}`;
     case 'block.queue':
-      if (e.item) return `${by} queued ${e.item} in ${block(e.block)}${state.items[e.item] ? `: ${state.items[e.item].title}` : ''}`;
+      if (e.item) return `${by} queued ${e.item}${e.block ? ` in ${block(e.block)}` : ''}${state.items[e.item] ? `: ${state.items[e.item].title}` : ''}`;
       return `${by} queued ${block(e.block)}${e.note ? `: ${e.note}` : ''}`;
     case 'block.unqueue':
       return e.item ? `${by} took ${e.item} off the queue` : `${by} took ${block(e.block)} off the queue`;

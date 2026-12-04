@@ -963,7 +963,7 @@ test('qb queue takes an item id, and qb next hands out one entry at a time (B13)
     assert.match(one.out, /Took T1 from the queue; Engine \(engine\) is reserved for you\. It's yours, marked doing .*:\n  T1  task  Fix the pass/);
     assert.match(a2('next').out, /Took T2 from the queue; Tables \(tables\) is reserved for you/);
     let st = openStore(t.boardDir).state();
-    assert.deepEqual([st.blocks.engine.holder, st.items.T1.assignee, st.items.B1.assignee, st.items.B1.queued !== null], ['a1', 'a1', undefined, true]);
+    assert.deepEqual([st.blocks.engine.holder, st.items.T1.assignee, st.items.B1.assignee, st.items.B1.queued !== null], ['a1', 'a1', null, true]);
     assert.equal(st.agents.a1.task, 'T1: Fix the pass');
     assert.match(a2('next').out, /Nothing in the queue you can take/);
     // The first takes B1 next, in the block it already has.

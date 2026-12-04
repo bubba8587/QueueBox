@@ -8,8 +8,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  HUMAN, UNMAPPED, OUTCOMES, ITEM_STATUS, reduce, makeEvent, checkEvent, findBlock, blockMeta, agentName, presence, alerts, queue,
-  itemCounts, describeEvent, clock, ago, queuedIntent, activityOf, queueEntries, nextFor, queuePlan, isIdleFree, EVENT_TYPES,
+  HUMAN, UNMAPPED, OUTCOMES, ITEM_STATUS, reduce, makeEvent, checkEvent, findBlock, blockMeta, agentName, presence, alerts,
+  itemCounts, describeEvent, clock, ago, queuedIntent, activityOf, queueEntries, nextFor, queuePlan, isIdleFree, EVENT_TYPES, distance,
 } from './core/model.js';
 import { blockForPath, matchDetail, normalizePath } from './core/glob.js';
 import { openStore, remoteStore, findBoardDir, parseLines } from './core/store.js';
@@ -274,6 +274,7 @@ const commands = {
 
   async status(ctx) {
     const status = ctx.pos[0];
+    if (!status) throw new Refusal('Name the status: `qb status working|waiting|blocked|review|idle [note]`.');
     const doing = ctx.flags.note ?? words(ctx.pos.slice(1));
     await commit(ctx, [...joinIfNeeded(ctx), ev(ctx, 'agent.status', { status, ...(doing ? { doing } : {}) })]);
     out(ctx, `Status: ${status}${doing ? ` (${doing})` : ''}`);
@@ -539,6 +540,7 @@ const commands = {
 
   async msg(ctx) {
     const [toQuery, ...rest] = ctx.pos;
+    if (!toQuery) throw new Refusal('Name the recipient and message: `qb msg <agent|human|all> "<text>"`.');
     const to = toQuery === '*' || toQuery === 'all' ? '*' : resolveAgent(ctx, toQuery);
     await commit(ctx, [ev(ctx, 'msg', { to, text: words(rest) })]);
     out(ctx, `Sent to ${to === '*' ? 'everyone' : agentName(ctx.state, to)}.`);
@@ -737,6 +739,7 @@ const commands = {
     const here = worktreeHere()?.path;
     const snap = await worktreeSnapshot(ctx.store.root, { base: ctx.board.base });
     const name = typeof ctx.flags.worktree === 'string' ? ctx.flags.worktree : ctx.pos[0] || snap.list.find((w) => w.path === here)?.name;
+    if (!name) throw new Refusal('Name the worktree to remove from the merge queue: `qb unready <worktree>`.');
     await commit(ctx, [ev(ctx, 'merge.unready', { worktree: name })]);
     out(ctx, `${name} is out of the merge queue.`);
   },
@@ -1151,22 +1154,6 @@ Add --json to any command for machine-readable output.`;
 
 // ---------------------------------------------------------------------------------------------
 
-function levenshtein(a, b) {
-  const m = a.length;
-  const n = b.length;
-  const dp = Array.from({ length: n + 1 }, (_, j) => j);
-  for (let i = 1; i <= m; i++) {
-    let prev = dp[0];
-    dp[0] = i;
-    for (let j = 1; j <= n; j++) {
-      const tmp = dp[j];
-      dp[j] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[j], dp[j - 1]);
-      prev = tmp;
-    }
-  }
-  return dp[n];
-}
-
 export function suggestCommand(input) {
   const s = String(input || '').toLowerCase();
   if (!s) return null;
@@ -1174,7 +1161,7 @@ export function suggestCommand(input) {
   let bestDist = Infinity;
   const maxDist = Math.max(2, Math.floor(s.length / 2));
   for (const name of Object.keys(commands)) {
-    const d = levenshtein(s, name);
+    const d = distance(s, name);
     if (d < bestDist && d <= maxDist) {
       bestDist = d;
       best = name;

@@ -273,8 +273,8 @@ ctx.act = {
     return commit(list, `${nameOf(block)} is up next; the next free agent picks it up.`);
   },
   unqueue: (block) => commit([{ type: 'block.unqueue', block }], `${nameOf(block)} is off the queue.`),
-  queueItem: (it) => commit([{ type: 'block.queue', block: it.block, item: it.id }], `${it.id} is up next, with ${nameOf(it.block)}.`),
-  unqueueItem: (it) => commit([{ type: 'block.unqueue', block: it.block, item: it.id }], `${it.id} is off the queue.`),
+  queueItem: (it) => commit([{ type: 'block.queue', ...(it.block ? { block: it.block } : {}), item: it.id }], it.block ? `${it.id} is up next, with ${nameOf(it.block)}.` : `${it.id} is up next.`),
+  unqueueItem: (it) => commit([{ type: 'block.unqueue', ...(it.block ? { block: it.block } : {}), item: it.id }], `${it.id} is off the queue.`),
   freeze: (block, on) => commit([{ type: 'block.freeze', block, on }], on ? `Froze ${nameOf(block)}.` : `Unfroze ${nameOf(block)}.`),
   addItem: (item) => commit([{ type: 'item.add', item }], `Filed in ${nameOf(item.block)}. Thanks!`),
   // Up next's box (B31): a task with no block, queued as it's filed; whoever takes it files it properly.

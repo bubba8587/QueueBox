@@ -54,7 +54,7 @@ export function enableDnd(ctx) {
     else if (dist(e) < 8 && !press.item) ctx.select(press.id);
     cancel();
   });
-  document.addEventListener('pointercancel', () => press && !press.dragging && cancel());
+  document.addEventListener('pointercancel', () => press && cancel());
 
   function begin(e) {
     if (ctx.replayTs) {
@@ -135,7 +135,7 @@ export function enableDnd(ctx) {
     if (press.item) return dropItem(target);
     const id = press.id;
     const b = ctx.view.blocks[id];
-    if (!target) return;
+    if (!target || !b) return;
     if (target.kind === 'map') {
       if (id === UNMAPPED) ctx.act.unqueue(id);
       else if (b.holder) ctx.act.release(id);
@@ -155,8 +155,10 @@ export function enableDnd(ctx) {
     const it = ctx.live.items[press.item];
     if (!target || !it) return;
     if (target.kind.startsWith('agent:')) ctx.sendItem?.(it, target.kind.slice(6), target.el);
-    else if (target.kind === 'queue' && it.block && !it.queued) {
-      (it.assignee ? ctx.act.updateItem(it.id, { assignee: '', status: 'open' }) : Promise.resolve()).then(() => ctx.act.queueItem(it));
+    else if (target.kind === 'queue' && !it.queued) {
+      (it.assignee ? ctx.act.updateItem(it.id, { assignee: null, status: 'open' }) : Promise.resolve(true)).then((ok) => {
+        if (ok !== false) ctx.act.queueItem(it);
+      });
     }
   }
 

@@ -237,6 +237,10 @@ export function createMap(ctx, root) {
           if (!best[i] || h < best[i].h - 0.5) best[i] = { h, end: j, R };
         }
       }
+      if (!best[i]) {
+        const rows = Math.max(1, ns[i]);
+        best[i] = { h: shelfH(rows) + (i + 1 < m ? BETWEEN : 0) + best[i + 1].h, end: i, R: rows };
+      }
     }
     const shelves = [];
     for (let i = 0; i < m; ) {

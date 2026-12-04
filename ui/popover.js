@@ -76,8 +76,9 @@ export function openPopover(spec) {
   el.style.position = 'fixed';
   el.style.zIndex = '60';
   document.body.append(el);
-  spec.anchor.setAttribute('aria-expanded', 'true');
-  open = { key: spec.key, el, anchor: spec.anchor, field };
+  spec.anchor?.setAttribute('aria-expanded', 'true');
+  const tracked = Boolean(spec.anchor?.hasAttribute?.('data-pop'));
+  open = { key: spec.key, el, anchor: spec.anchor || null, field, tracked };
   place();
   (field || el).focus();
   return open;
@@ -86,7 +87,7 @@ export function openPopover(spec) {
 escapeLayer(ESC.popover, () => !!open, () => closePopover());
 // A press outside the popover and the button that opened it closes it; what was typed stays in its draft.
 document.addEventListener('pointerdown', (e) => {
-  if (open && !open.el.contains(e.target) && !open.anchor.contains(e.target)) closePopover({ focus: false });
+  if (open && !open.el.contains(e.target) && !open.anchor?.contains(e.target)) closePopover({ focus: false });
 }, true);
 
 export function closePopover({ focus = true } = {}) {
@@ -95,20 +96,22 @@ export function closePopover({ focus = true } = {}) {
   open = null;
   el.remove();
   // The side column may have re-rendered since: give focus to whatever button now opens this.
-  const now = anchor.isConnected ? anchor : document.querySelector(`[data-pop="${CSS.escape(key)}"]`);
+  const now = anchor?.isConnected ? anchor : document.querySelector(`[data-pop="${CSS.escape(key)}"]`);
   now?.setAttribute('aria-expanded', 'false');
   if (focus) now?.focus();
 }
 
 // After the side column repaints: follow the new button that opens the same thing, or close when it's gone
-// (the question was answered elsewhere).
+// (the question was answered elsewhere). Non-inbox popovers (Help, Item view, confirmations) stay open.
 export function refreshPopover() {
   if (!open) return;
-  const next = document.querySelector(`[data-pop="${CSS.escape(open.key)}"]`);
-  if (!next) return closePopover({ focus: false });
-  if (next !== open.anchor) {
-    open.anchor = next;
-    next.setAttribute('aria-expanded', 'true');
+  if (open.tracked) {
+    const next = document.querySelector(`[data-pop="${CSS.escape(open.key)}"]`);
+    if (!next) return closePopover({ focus: false });
+    if (next !== open.anchor) {
+      open.anchor = next;
+      next.setAttribute('aria-expanded', 'true');
+    }
   }
   place();
 }
@@ -120,8 +123,8 @@ export function popoverKey() {
 // Beside the sidebar, on the map's side of it, its top level with the row, kept inside the window.
 function place() {
   const { el, anchor } = open;
-  const side = anchor.closest('.side') || document.getElementById('side');
-  const row = anchor.closest('.ib-item, .ib-row') || anchor;
+  const side = anchor?.closest?.('.side') || document.getElementById('side');
+  const row = anchor?.closest?.('.ib-item, .ib-row') || anchor || side;
   const s = side.getBoundingClientRect();
   const r = row.getBoundingClientRect();
   const gap = 8;

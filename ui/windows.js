@@ -299,7 +299,9 @@ export function createSide(ctx, root) {
     if (!to || to === from || to === HUMAN) return;
     // The General Queue: it is no one's again, and waits there for whoever is free.
     if (to === 'queue') {
-      const back = () => (from ? ctx.act.updateItem(it.id, { assignee: '', status: 'open' }) : Promise.resolve()).then(() => it.block && !it.queued && ctx.act.queueItem(it));
+      const back = () => (from ? ctx.act.updateItem(it.id, { assignee: null, status: 'open' }) : Promise.resolve(true)).then((ok) => {
+        if (ok !== false && !it.queued) return ctx.act.queueItem(it);
+      });
       if (it.status === 'doing' && from) {
         return openPopover({
           key: `mv:${it.id}`,
@@ -380,7 +382,7 @@ export function createSide(ctx, root) {
     const { items, blocks } = linedOf(st, agentId, Date.now());
     for (const it of items) {
       if ((await ctx.act.updateItem(it.id, { assignee: null, status: 'open' })) === false) return;
-      if (it.block) await ctx.act.queueItem(it);
+      if (!it.queued) await ctx.act.queueItem(it);
     }
     for (const b of blocks) await ctx.act.release(b);
     const what = [...items.map((it) => it.id), ...blocks].join(', ');
@@ -699,7 +701,7 @@ export function createSide(ctx, root) {
         const ended = s.state !== 'running';
         const fade = ended ? Math.max(0.35, 1 - (now - s.end) / SUB_FADE).toFixed(2) : '1';
         const right = ended ? `<span class="sub-end">${s.state === 'failed' ? 'failed' : 'done'} · ${esc(dur(s.end - s.since))}</span>` : timer(s.since, { watch: true }, now);
-        return `<li class="sub ${s.state}" style="opacity:${fade}"><span class="sub-dot"></span><span class="sub-desc">${esc(s.desc || s.kind || 'Subagent')}</span>${right}</li>`;
+        return `<li class="sub ${esc(s.state)}" style="opacity:${fade}"><span class="sub-dot"></span><span class="sub-desc">${esc(s.desc || s.kind || 'Subagent')}</span>${right}</li>`;
       })
       .join('');
     setHtml(w.subs, html);
@@ -742,7 +744,7 @@ export function createSide(ctx, root) {
       : timer(since, {}, now);
     // Asked to finish (T38): Finishing while it works, Stopped once it has ended its turn.
     const word = a.finishing && p === 'working' ? 'Finishing' : a.finishing && (p === 'idle' || p === 'review') ? 'Stopped' : WORD[p] || p;
-    setHtml(w.state, p === 'working' && !a.finishing ? t : `${word} ${t}`);
+    setHtml(w.state, p === 'working' && !a.finishing ? t : `${esc(word)} ${t}`);
     toggle(w.el, 'finishing', !!a.finishing);
     setText(w.finishBtn, a.finishing ? 'Resume' : 'Finish And Stop');
     w.finishBtn.disabled = !!ctx.replayTs || p === 'gone';

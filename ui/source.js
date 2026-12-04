@@ -23,8 +23,10 @@ async function tryLive(q, { onBoard, onEvents, onReset, onStatus, onWorktrees, o
     if (!res.ok || !(res.headers.get('content-type') || '').includes('json')) return null;
     board = await res.json();
     const log = await fetch(`api/events${q}`, { cache: 'no-store' });
+    if (!log.ok) return null;
     from = log.headers.get('x-queuebox-offset');
     events = await log.json();
+    if (!Array.isArray(events)) return null;
   } catch {
     return null;
   }
@@ -45,23 +47,30 @@ async function tryLive(q, { onBoard, onEvents, onReset, onStatus, onWorktrees, o
     if (fresh.length) onEvents(fresh);
     arrived(list);
   };
+  const parseSse = (m, fn) => {
+    try {
+      fn(JSON.parse(m.data));
+    } catch {
+      // Ignore malformed SSE payload.
+    }
+  };
   const es = new EventSource(`api/stream${q}${from !== null ? `${q ? '&' : '?'}from=${encodeURIComponent(from)}` : ''}`);
   es.addEventListener('hello', () => onStatus('live'));
-  es.addEventListener('events', (m) => take(JSON.parse(m.data)));
-  es.addEventListener('board', (m) => onBoard(JSON.parse(m.data)));
-  es.addEventListener('worktrees', (m) => onWorktrees(JSON.parse(m.data)));
+  es.addEventListener('events', (m) => parseSse(m, (list) => Array.isArray(list) && take(list)));
+  es.addEventListener('board', (m) => parseSse(m, onBoard));
+  es.addEventListener('worktrees', (m) => parseSse(m, onWorktrees));
   // A stamp of the page's own code (ui/ and core/): sent on connect and whenever it changes.
-  es.addEventListener('version', (m) => onVersion?.(JSON.parse(m.data).v));
+  es.addEventListener('version', (m) => parseSse(m, (d) => onVersion?.(d?.v)));
   // Which agents run as background sessions the board can wake ({ agentId: { kind, status } }).
-  es.addEventListener('sessions', (m) => onSessions?.(JSON.parse(m.data)));
-  es.addEventListener('reset', (m) => {
-    const list = JSON.parse(m.data).events;
+  es.addEventListener('sessions', (m) => parseSse(m, (d) => onSessions?.(d)));
+  es.addEventListener('reset', (m) => parseSse(m, (d) => {
+    const list = Array.isArray(d?.events) ? d.events : [];
     seen.clear();
     for (const e of list) seen.add(e.id);
     onReset(list);
     arrived(list);
-  });
-  es.addEventListener('problem', (m) => onStatus('problem', JSON.parse(m.data).message));
+  }));
+  es.addEventListener('problem', (m) => parseSse(m, (d) => onStatus('problem', d?.message)));
   es.onerror = () => onStatus('offline');
   return {
     mode: 'live',

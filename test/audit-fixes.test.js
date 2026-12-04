@@ -15,7 +15,9 @@ import {
   suggestionPlan,
   autoApplyEvents,
   undoApplyEvents,
+  describeEvent,
 } from '../core/model.js';
+import { planBoardOp } from '../core/board-ops.js';
 import { changedFiles } from '../core/files.js';
 import { parse } from '../cli.js';
 import { installHooks } from '../hooks/install.js';
@@ -41,13 +43,47 @@ function run(st, type, by, payload, ts) {
   return e;
 }
 
-test('audit: item.update allows assignee "" (unassign) and detail null', () => {
+test('audit: item.update normalizes assignee "" to null and allows agent self-unassign', () => {
   const st = createState(BOARD);
   run(st, 'agent.join', 'a1', { agent: { id: 'a1', name: 'Heron' } }, 1);
   run(st, 'item.add', HUMAN, { item: { kind: 'task', title: 'Fix bug', block: 'engine', assignee: 'a1', detail: 'x' } }, 2);
   run(st, 'item.update', HUMAN, { item: 'T1', assignee: '', status: 'open', detail: null }, 3);
-  assert.equal(st.items.T1.assignee, '');
+  assert.equal(st.items.T1.assignee, null);
   assert.equal(st.items.T1.detail, null);
+
+  // Non-human agent can unassign itself when it owns the item.
+  run(st, 'item.update', 'a1', { item: 'T1', assignee: 'a1' }, 4);
+  assert.equal(st.items.T1.assignee, 'a1');
+  run(st, 'item.update', 'a1', { item: 'T1', assignee: null }, 5);
+  assert.equal(st.items.T1.assignee, null);
+});
+
+test('audit: describeEvent formats blockless block.queue without "in undefined"', () => {
+  const st = createState(BOARD);
+  run(st, 'item.add', HUMAN, { queue: true, item: { kind: 'task', title: 'Loose task' } }, 1);
+  const e = makeEvent(st, 'block.queue', HUMAN, { item: 'T1' }, 2);
+  const text = describeEvent(st, e);
+  assert.doesNotMatch(text, /undefined/);
+  assert.match(text, /queued T1/);
+});
+
+test('audit: board-ops split disambiguates duplicate auto-generated part names', () => {
+  const board = {
+    name: 'Split Test',
+    districts: [{ id: 'core', name: 'Core' }],
+    blocks: [{ id: 'engine', name: 'Engine', district: 'core', paths: ['src/engine/**'] }],
+  };
+  const st = createState(board);
+  const plan = planBoardOp(board, {
+    op: 'split',
+    block: 'engine',
+    into: [
+      { name: 'Part', paths: ['src/engine/a/**'] },
+      { name: 'Part', paths: ['src/engine/b/**'] },
+    ],
+  }, { state: st });
+  const ids = plan.board.blocks.map((b) => b.id);
+  assert.deepEqual(ids, ['engine-part', 'engine-part-2']);
 });
 
 test('audit: suggestionPlan keeps assignee when block is held by another agent, and undo reverts it', () => {

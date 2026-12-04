@@ -239,10 +239,12 @@ export function startTimers(getNow) {
 // wherever focus is. First, though, Escape in a one-line field with a draft clears the draft and goes no further.
 export const ESC = { search: 10, drawer: 20, popover: 30, menu: 40 };
 const escLayers = [];
+let escBound = false;
 export function escapeLayer(rank, isOpen, close) {
   const layer = { rank, isOpen, close };
   escLayers.push(layer);
-  if (escLayers.length === 1) {
+  if (!escBound) {
+    escBound = true;
     window.addEventListener(
       'keydown',
       (e) => {
@@ -260,5 +262,8 @@ export function escapeLayer(rank, isOpen, close) {
       true,
     );
   }
-  return () => escLayers.splice(escLayers.indexOf(layer), 1);
+  return () => {
+    const idx = escLayers.indexOf(layer);
+    if (idx >= 0) escLayers.splice(idx, 1);
+  };
 }
