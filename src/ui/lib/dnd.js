@@ -1,20 +1,28 @@
-// Dragging tiles between the map, the agent windows and the queue. Pointer events, so a mouse
-// drags at once and a finger drags after a long press (a plain swipe still scrolls the page).
+// Dragging tiles and item rows between the map, the agent windows, and Up next.
+// Uses pointer events: mouse drags immediately after 5px, touch drags after a 340ms long-press.
 
-import { HUMAN, UNMAPPED } from '../core/model.js';
+import { HUMAN, UNMAPPED } from '../../../core/model.js';
 
-export function enableDnd(ctx) {
+export function enableDnd(store) {
   let press = null;
   let ghost = null;
   let over = null;
 
   const dist = (e) => Math.hypot(e.clientX - press.x, e.clientY - press.y);
 
-  document.addEventListener('pointerdown', (e) => {
-    // A block's tile, or an item's row (in an agent's window, Up next or a list): both drag.
+  const onPointerDown = (e) => {
     const tile = e.target.closest('.tile, [data-drag-item]');
     if (!tile || e.button !== 0 || e.target.closest('input,button,select,textarea')) return;
-    press = { id: tile.dataset.block, item: tile.dataset.dragItem || '', x: e.clientX, y: e.clientY, el: tile, touch: e.pointerType !== 'mouse', armed: e.pointerType === 'mouse', dragging: false };
+    press = {
+      id: tile.dataset.block,
+      item: tile.dataset.dragItem || '',
+      x: e.clientX,
+      y: e.clientY,
+      el: tile,
+      touch: e.pointerType !== 'mouse',
+      armed: e.pointerType === 'mouse',
+      dragging: false,
+    };
     if (press.touch) {
       press.timer = setTimeout(() => {
         if (!press) return;
@@ -27,9 +35,9 @@ export function enableDnd(ctx) {
         }
       }, 340);
     }
-  });
+  };
 
-  document.addEventListener('pointermove', (e) => {
+  const onPointerMove = (e) => {
     if (!press) return;
     if (!press.dragging) {
       if (press.touch && !press.armed && dist(e) > 9) return cancel();
@@ -37,40 +45,37 @@ export function enableDnd(ctx) {
       return;
     }
     move(e);
-  });
+  };
 
-  // Once a finger drag is armed, the page must not scroll under it.
-  document.addEventListener(
-    'touchmove',
-    (e) => {
-      if (press?.dragging) e.preventDefault();
-    },
-    { passive: false },
-  );
+  const onTouchMove = (e) => {
+    if (press?.dragging) e.preventDefault();
+  };
 
-  document.addEventListener('pointerup', (e) => {
+  const onPointerUp = (e) => {
     if (!press) return;
     if (press.dragging) drop(e);
-    else if (dist(e) < 8 && !press.item) ctx.select(press.id);
+    else if (dist(e) < 8 && !press.item && press.id) store.select(press.id);
     cancel();
-  });
-  document.addEventListener('pointercancel', () => press && cancel());
+  };
+
+  const onPointerCancel = () => {
+    if (press) cancel();
+  };
 
   function begin(e) {
-    if (ctx.replayTs) {
-      ctx.toast('You’re looking at the past. Go back to Live to move blocks.');
+    if (store.replayTs) {
+      store.toast('You’re looking at the past. Go back to Live to move blocks.');
       return cancel();
     }
     if (press.item) {
-      const it = ctx.view.items[press.item];
+      const it = store.view?.items?.[press.item];
       if (!it || ['done', 'wontfix'].includes(it.status)) return cancel();
       return lift(e);
     }
-    const st = ctx.view.blocks[press.id];
-    // Unmapped files are no block to move, but their queued items are work to hand out: that tile drags while it's queued.
+    const st = store.view?.blocks?.[press.id];
     if (!st || (press.id.startsWith('_') && !(press.id === UNMAPPED && st.queued))) return cancel();
     if (st.frozen) {
-      ctx.toast('That block is frozen. Unfreeze it in its details, then try again.');
+      store.toast('That block is frozen. Unfreeze it in its details, then try again.');
       return cancel();
     }
     lift(e);
@@ -78,11 +83,9 @@ export function enableDnd(ctx) {
 
   function lift(e) {
     press.dragging = true;
-    // The press that became a drag mustn't have started selecting the text it crossed.
     document.getSelection()?.removeAllRanges();
     ghost = press.el.cloneNode(true);
     ghost.classList.add('ghost');
-    // A row is carried at its own size, from where it was grabbed; a tile, centred under the pointer.
     if (press.item) {
       const r = press.el.getBoundingClientRect();
       press.grab = { x: press.x - r.left, y: press.y - r.top };
@@ -116,7 +119,6 @@ export function enableDnd(ctx) {
     ghost.hidden = false;
     const el = hit?.closest('[data-drop]');
     if (!el) return null;
-    // A tile from the map, over a district, goes into it: before the slot it's over, or at the end.
     if (el.dataset.drop === 'map' && press.el.closest('.map')) {
       const district = hit?.closest('.district[data-district]');
       if (district && !district.dataset.district.startsWith('_')) {
@@ -125,7 +127,6 @@ export function enableDnd(ctx) {
         return { kind: 'map', el: district, district: district.dataset.district, before, slot: before ? slot : null, onSelf: slot?.dataset.slot === press.id };
       }
     }
-    // Dropping never makes the person a block's holder: that is an explicit act ("Keep agents out"), not a drop.
     if (el.dataset.drop === `agent:${HUMAN}`) return null;
     return { kind: el.dataset.drop, el: el.closest('.win') || el };
   }
@@ -134,37 +135,34 @@ export function enableDnd(ctx) {
     const target = targetAt(e.clientX, e.clientY);
     if (press.item) return dropItem(target);
     const id = press.id;
-    const b = ctx.view.blocks[id];
+    const b = store.view?.blocks?.[id];
     if (!target || !b) return;
     if (target.kind === 'map') {
-      if (id === UNMAPPED) ctx.act.unqueue(id);
-      else if (b.holder) ctx.act.release(id);
-      else if (b.queued) ctx.act.unqueue(id);
+      if (id === UNMAPPED) store.act.unqueue(id);
+      else if (b.holder) store.act.release(id);
+      else if (b.queued) store.act.unqueue(id);
       else if (target.district && !target.onSelf) moveBlock(id, target.district, target.before);
     } else if (target.kind === 'queue') {
-      if (!b.queued || b.holder) ctx.act.queue(id);
+      if (!b.queued || b.holder) store.act.queue(id);
     } else if (target.kind.startsWith('agent:')) {
       const agent = target.kind.slice(6);
-      if (agent !== HUMAN && b.holder !== agent) ctx.act.assign(id, agent);
+      if (agent !== HUMAN && b.holder !== agent) store.act.assign(id, agent);
     }
   }
 
-  // An item onto an agent's window is sent to that agent (asking first if its agent is doing it); onto Up next it is queued,
-  // and no longer anyone's.
   function dropItem(target) {
-    const it = ctx.live.items[press.item];
+    const it = store.live?.items?.[press.item];
     if (!target || !it) return;
-    if (target.kind.startsWith('agent:')) ctx.sendItem?.(it, target.kind.slice(6), target.el);
+    if (target.kind.startsWith('agent:')) store.sendItem(it, target.kind.slice(6), target.el);
     else if (target.kind === 'queue' && !it.queued) {
-      (it.assignee ? ctx.act.updateItem(it.id, { assignee: null, status: 'open' }) : Promise.resolve(true)).then((ok) => {
-        if (ok !== false) ctx.act.queueItem(it);
+      (it.assignee ? store.act.updateItem(it.id, { assignee: null, status: 'open' }) : Promise.resolve(true)).then((ok) => {
+        if (ok !== false) store.act.queueItem(it);
       });
     }
   }
 
-  // Into another district, or to another place in its own: a change to the board, so only if it changes anything.
   function moveBlock(id, district, before) {
-    const blocks = ctx.board.blocks;
+    const blocks = store.board.blocks;
     const self = blocks.find((x) => x.id === id);
     if (!self) return;
     if (self.district === district) {
@@ -172,8 +170,8 @@ export function enableDnd(ctx) {
       const after = mine[mine.indexOf(id) + 1] || null;
       if (before === after) return;
     }
-    const name = ctx.board.districts.find((d) => d.id === district)?.name || district;
-    ctx.boardOp({ op: 'move', block: id, district, ...(before ? { before } : {}) }, self.district === district ? '' : `Moved ${self.name} to ${name}.`);
+    const name = store.board.districts.find((d) => d.id === district)?.name || district;
+    store.boardOp({ op: 'move', block: id, district, ...(before ? { before } : {}) }, self.district === district ? '' : `Moved ${self.name} to ${name}.`);
   }
 
   function cancel() {
@@ -188,5 +186,21 @@ export function enableDnd(ctx) {
     press = null;
   }
 
-  return { get active() { return !!press?.dragging; } };
+  document.addEventListener('pointerdown', onPointerDown);
+  document.addEventListener('pointermove', onPointerMove);
+  document.addEventListener('touchmove', onTouchMove, { passive: false });
+  document.addEventListener('pointerup', onPointerUp);
+  document.addEventListener('pointercancel', onPointerCancel);
+
+  return {
+    get active() { return !!press?.dragging; },
+    destroy() {
+      cancel();
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('pointermove', onPointerMove);
+      document.removeEventListener('touchmove', onTouchMove);
+      document.removeEventListener('pointerup', onPointerUp);
+      document.removeEventListener('pointercancel', onPointerCancel);
+    },
+  };
 }

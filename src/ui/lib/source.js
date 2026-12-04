@@ -4,16 +4,12 @@
 export async function connect({ onBoard, onEvents, onReset, onStatus, onWorktrees, onVersion, onSessions }) {
   const token = new URLSearchParams(location.search).get('token');
   const q = token ? `?token=${encodeURIComponent(token)}` : '';
-  // The board server marks the pages it serves; anywhere else there is no API to ask.
   const served = !!document.querySelector('meta[name="queuebox"][content="server"]');
   const live = served ? await tryLive(q, { onBoard, onEvents, onReset, onStatus, onWorktrees, onVersion, onSessions }) : null;
   if (live) return live;
   return snapshot({ onStatus });
 }
 
-// The page takes events from the stream only, in the log's order; a commit just waits for its own events to come
-// back on it. Each batch's id is the log's byte offset after it, so a dropped stream resumes exactly where it
-// left off (the browser sends the last id it saw; before any, the offset the first read ended at).
 async function tryLive(q, { onBoard, onEvents, onReset, onStatus, onWorktrees, onVersion, onSessions }) {
   let board;
   let events;
@@ -59,9 +55,7 @@ async function tryLive(q, { onBoard, onEvents, onReset, onStatus, onWorktrees, o
   es.addEventListener('events', (m) => parseSse(m, (list) => Array.isArray(list) && take(list)));
   es.addEventListener('board', (m) => parseSse(m, onBoard));
   es.addEventListener('worktrees', (m) => parseSse(m, onWorktrees));
-  // A stamp of the page's own code (ui/ and core/): sent on connect and whenever it changes.
   es.addEventListener('version', (m) => parseSse(m, (d) => onVersion?.(d?.v)));
-  // Which agents run as background sessions the board can wake ({ agentId: { kind, status } }).
   es.addEventListener('sessions', (m) => parseSse(m, (d) => onSessions?.(d)));
   es.addEventListener('reset', (m) => parseSse(m, (d) => {
     const list = Array.isArray(d?.events) ? d.events : [];
@@ -76,8 +70,6 @@ async function tryLive(q, { onBoard, onEvents, onReset, onStatus, onWorktrees, o
     mode: 'live',
     board,
     events,
-    // A change to the board itself (where districts sit, which district a block is in). The answer carries the new
-    // board; the stream sends it too.
     async boardOp(op) {
       const res = await fetch(`api/board${q}`, {
         method: 'POST',
@@ -97,7 +89,6 @@ async function tryLive(q, { onBoard, onEvents, onReset, onStatus, onWorktrees, o
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error || `The board answered ${res.status}.`);
       const accepted = body.accepted || [];
-      // Resolves once the stream has delivered them (it was sent before this answer), or after a few seconds.
       const pending = accepted.filter((e) => !seen.has(e.id)).map((e) => new Promise((done) => waiting.set(e.id, done)));
       let timer;
       await Promise.race([Promise.all(pending), new Promise((done) => (timer = setTimeout(done, 4000)))]);
@@ -108,8 +99,6 @@ async function tryLive(q, { onBoard, onEvents, onReset, onStatus, onWorktrees, o
   };
 }
 
-// A page opened without a board server: the session `qb snapshot` wrote beside it (board.json, events.json),
-// replayed and read-only. Nothing here changes; the timeline scrubs it.
 async function snapshot({ onStatus }) {
   const [boardRes, logRes] = await Promise.all([fetch('board.json', { cache: 'no-store' }), fetch('events.json', { cache: 'no-store' })]);
   if (!boardRes.ok || !logRes.ok) throw new Error('No board server answered, and there is no snapshot (board.json and events.json, from `qb snapshot`) beside this page.');

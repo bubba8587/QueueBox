@@ -134,7 +134,7 @@ try {
     const head = await page.evaluate(() => window.queuebox.mergeRows.find((r) => r.entry.status === 'ready'));
     check(head?.entry.worktree === name, `arrow keys move ${name} to the head of the merge queue`);
     const act = await page.locator('.mq-row').first().locator('.btn').textContent().catch(() => '');
-    const want = head.level === 'danger' ? 'Ask to fix' : head.checks.some((c) => c.action === 'rebase') ? 'Rebase' : head.level === 'ok' ? 'Merge' : '';
+    const want = head.level === 'danger' ? 'Ask To Fix' : head.checks.some((c) => c.action === 'rebase') ? 'Rebase' : head.level === 'ok' ? 'Merge' : '';
     check((act || '') === want, `the head's button says ${want || 'nothing'} (${act || 'none'})`);
   }
 

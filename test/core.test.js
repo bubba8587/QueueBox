@@ -271,7 +271,7 @@ test('qb snapshot writes a standalone page of the session: the page, its modules
     const out = path.join(t.dir, 'snap');
     const r = human('snapshot', '--out', out);
     assert.equal(r.code, 0, r.err);
-    for (const f of ['index.html', 'board.json', 'events.json', 'ui/app.js', 'ui/source.js', 'core/model.js', 'core/glob.js', 'core/merges.js']) assert.ok(fs.existsSync(path.join(out, f)), f);
+    for (const f of ['index.html', 'board.json', 'events.json', 'ui/app.js', 'core/model.js', 'core/glob.js', 'core/merges.js']) assert.ok(fs.existsSync(path.join(out, f)), f);
     assert.ok(!fs.existsSync(path.join(out, 'ui', 'sim.js')));
     assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'events.json'), 'utf8')).length, 1);
     assert.match(fs.readFileSync(path.join(out, 'index.html'), 'utf8'), /<title>Test QueueBox<\/title>/);

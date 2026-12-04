@@ -18,7 +18,6 @@ export function startFavicon() {
     g.fillStyle = accent;
     g.textAlign = 'center';
     g.textBaseline = 'alphabetic';
-    // The widest size whose [Q] still fits the square.
     let px = 46;
     g.font = `900 ${px}px Allo, system-ui, sans-serif`;
     while (px > 20 && g.measureText('[Q]').width > SIZE - 2) g.font = `900 ${--px}px Allo, system-ui, sans-serif`;
