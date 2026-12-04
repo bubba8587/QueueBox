@@ -50,14 +50,16 @@ function breakIfDead(lockPath) {
 }
 
 function claim(lockPath, release) {
+  const mine = JSON.stringify({ pid: process.pid, host: os.hostname(), nonce: Math.random().toString(36).slice(2) });
   try {
-    fs.writeFileSync(ownerFile(lockPath), JSON.stringify({ pid: process.pid, host: os.hostname() }));
+    fs.writeFileSync(ownerFile(lockPath), mine);
   } catch {
     // Without the owner file the lock still expires at its stale age.
   }
-  // proper-lockfile removes the directory with rmdir, which needs it empty.
+  // proper-lockfile removes the directory with rmdir, which needs it empty. Only our own record goes: if the lock
+  // was taken over while we hung, the owner file is the new holder's.
   return () => {
-    fs.rmSync(ownerFile(lockPath), { force: true });
+    if (readOwner(lockPath) === mine) fs.rmSync(ownerFile(lockPath), { force: true });
     return release();
   };
 }
