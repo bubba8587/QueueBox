@@ -1,9 +1,10 @@
 // Hover Bezier tether overlay connecting a hovered agent's window to its held block sockets on the map.
 
-import { useEffect, useRef } from 'preact/hooks';
-import { presence } from '../../../core/model.js';
+import { useEffect, useRef } from '../vendor/preact-hooks.js';
+import { presence } from '../../core/model.js';
 import { colorOf } from '../lib/dom.js';
 import { store } from '../store.js';
+import { html } from '../lib/html.js';
 
 export function Tethers() {
   const svgRef = useRef(null);
@@ -52,10 +53,10 @@ export function Tethers() {
         parts.push(`<path class="${cls}" d="M${sx} ${sy} C${sx + dx} ${sy}, ${ex - dx} ${ey}, ${ex} ${ey}" stroke="${color}"/>`);
         parts.push(`<circle cx="${sx}" cy="${sy}" r="2.6" fill="${color}"/>`);
       }
-      const html = parts.join('');
-      if (svg.__html !== html) {
-        svg.innerHTML = html;
-        svg.__html = html;
+      const markup = parts.join('');
+      if (svg.__html !== markup) {
+        svg.innerHTML = markup;
+        svg.__html = markup;
       }
     }
 
@@ -108,5 +109,5 @@ export function Tethers() {
     };
   }, []);
 
-  return <svg class="tethers" id="tethers" aria-hidden="true" ref={svgRef} />;
+  return html`<svg class="tethers" id="tethers" aria-hidden="true" ref=${svgRef} />`;
 }

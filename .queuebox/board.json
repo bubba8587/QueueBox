@@ -35,9 +35,10 @@
       "district": "page",
       "about": "The map of tiles, drag and drop, tethers.",
       "paths": [
-        "ui/map.js",
-        "ui/dnd.js",
-        "ui/tethers.js"
+        "ui/components/MapCanvas.js",
+        "ui/components/BlockTile.js",
+        "ui/components/Tethers.js",
+        "ui/lib/dnd.js"
       ],
       "docs": [
         "README.md"
@@ -58,12 +59,11 @@
       "district": "page",
       "about": "Inbox, agent windows, worktree strip, merge queue, block drawer, timeline.",
       "paths": [
-        "ui/windows.js",
-        "ui/inspector.js",
-        "ui/worktrees.js",
-        "ui/timeline.js",
-        "ui/popover.js",
-        "ui/itemview.js"
+        "ui/components/SideColumn.js",
+        "ui/components/Inspector.js",
+        "ui/components/WorktreeBar.js",
+        "ui/components/Timeline.js",
+        "ui/components/Popover.js"
       ],
       "docs": [
         "README.md"
@@ -84,14 +84,19 @@
       "about": "Wiring, styles, DOM helpers, the event source.",
       "paths": [
         "ui/app.js",
+        "ui/store.js",
         "ui/index.html",
         "ui/styles.css",
-        "ui/dom.js",
-        "ui/source.js",
-        "ui/fonts/",
-        "ui/favicon.js",
-        "ui/newitem.js",
-        "ui/help.js"
+        "ui/theme-boot.js",
+        "ui/components/App.js",
+        "ui/components/TopBar.js",
+        "ui/components/MenuBar.js",
+        "ui/components/Alerts.js",
+        "ui/components/Toasts.js",
+        "ui/components/Primitives.js",
+        "ui/lib/",
+        "ui/vendor/",
+        "ui/fonts/"
       ],
       "docs": [
         "README.md"
@@ -125,6 +130,11 @@
       "about": "The event fold, checks, globs, board resolution.",
       "paths": [
         "core/model.js",
+        "core/schema.js",
+        "core/state.js",
+        "core/queries.js",
+        "core/planning.js",
+        "core/validate.js",
         "core/glob.js",
         "core/resolve.js",
         "core/board-ops.js"
@@ -166,6 +176,7 @@
       "about": "The log, its lock, identity, the daemon, the HTTP server.",
       "paths": [
         "core/store.js",
+        "core/lock.js",
         "core/daemon.js",
         "core/identity.js",
         "core/files.js",
@@ -262,6 +273,7 @@
       "paths": [
         "README.md",
         "package.json",
+        "package-lock.json",
         ".gitignore",
         "examples/",
         ".queuebox/board.json",

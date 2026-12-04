@@ -1,10 +1,11 @@
 // Singleton Popover host, NewItemPopover, and Help/ItemView specs.
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { UNMAPPED, agentName, blockMeta, clock } from '../../../core/model.js';
+import { useEffect, useLayoutEffect, useRef, useState } from '../vendor/preact-hooks.js';
+import { UNMAPPED, agentName, blockMeta, clock } from '../../core/model.js';
 import { ESC, escapeLayer, esc } from '../lib/dom.js';
 import { store, useStore } from '../store.js';
-import { Icon, SelectWrap } from './Primitives.jsx';
+import { Icon, SelectWrap } from './Primitives.js';
+import { html } from '../lib/html.js';
 
 const drafts = new Map();
 const newItemDraft = { kind: 'bug', title: '', detail: '', block: '' };
@@ -59,7 +60,7 @@ const HELP_KEYS = [
 ];
 
 export function openHelp(anchor) {
-  const html = [
+  const body = [
     '<p class="pop-text">QueueBox is a live map of who is working where in this repository: agents reserve blocks, you see the whole team at once and direct the work.</p>',
     ...HELP_PARTS.map(([name, text]) => `<p class="pop-text"><b>${esc(name)}.</b> ${esc(text)}</p>`),
     `<p class="pop-meta">What you can do</p>${HELP_ACTS.map((t) => `<p class="pop-text">${esc(t)}</p>`).join('')}`,
@@ -67,7 +68,7 @@ export function openHelp(anchor) {
     `<p class="pop-meta">More</p><p class="pop-text">In the terminal, <code>qb help</code> lists every command and <code>qb doctor</code> checks the setup. The <a href="${REPO}#readme" target="_blank" rel="noopener">README</a> says how it works; questions and bugs go to <a href="${REPO}/issues" target="_blank" rel="noopener">its issues</a>.</p>`,
     `<p class="pop-meta">About</p><p class="pop-text">QueueBox ${esc(VERSION)}, an alpha, under the MIT licence. <a href="${REPO}" target="_blank" rel="noopener">${esc(REPO.replace('https://', ''))}</a>. The font is Allo by Josh Puckett (SIL OFL 1.1).</p>`,
   ].join('');
-  store.openPopover({ key: 'help', anchor, title: 'QueueBox help', html, actions: [], closeLabel: 'Close' });
+  store.openPopover({ key: 'help', anchor, title: 'QueueBox help', html: body, actions: [], closeLabel: 'Close' });
 }
 
 export function PopoverHost() {
@@ -157,82 +158,55 @@ export function PopoverHost() {
   };
 
   return (
-    <div
-      ref={popRef}
-      class="popover"
-      role="dialog"
-      aria-modal="false"
-      aria-label={spec.title || 'Dialog'}
-      style={{ position: 'fixed', zIndex: 60 }}
-    >
-      {spec.title && (
-        <div class="pop-head">
-          <div class="pop-title">{spec.title}</div>
-          <button class="icon-btn" type="button" aria-label="Close" onClick={() => store.closePopover(true)}>
-            <Icon name="close" />
+    html`<div ref=${popRef} class="popover" role="dialog" aria-modal="false" aria-label=${spec.title || 'Dialog'} style=${{ position: 'fixed', zIndex: 60 }}>
+      ${spec.title && (
+        html`<div class="pop-head">
+          <div class="pop-title">${spec.title}</div>
+          <button class="icon-btn" type="button" aria-label="Close" onClick=${() => store.closePopover(true)}>
+            <${Icon} name="close" />
           </button>
-        </div>
+        </div>`
       )}
       <div class="pop-body">
-        {spec.body && <p class="pop-text">{spec.body}</p>}
-        {spec.html && <div dangerouslySetInnerHTML={{ __html: spec.html }} />}
-        {spec.quick && spec.quick.length > 0 && (
-          <div class="chips" role="group" aria-label="Quick replies">
-            {spec.quick.map((q) => (
-              <button
-                key={q}
-                type="button"
-                class="chip"
-                onClick={() => {
+        ${spec.body && html`<p class="pop-text">${spec.body}</p>`}
+        ${spec.html && html`<div dangerouslySetInnerHTML=${{ __html: spec.html }} />`}
+        ${spec.quick && spec.quick.length > 0 && (
+          html`<div class="chips" role="group" aria-label="Quick replies">
+            ${spec.quick.map((q) => (
+              html`<button key=${q} type="button" class="chip" onClick=${() => {
                   setText(q);
                   drafts.set(spec.key, q);
                   if (spec.actions?.[0]) runAction(spec.actions[0], q);
-                }}
-              >
-                {q}
-              </button>
+                }}>
+                ${q}
+              </button>`
             ))}
-          </div>
+          </div>`
         )}
-        {spec.field && (
-          <textarea
-            ref={fieldRef}
-            class="field"
-            rows={spec.rows || 3}
-            placeholder={spec.placeholder || ''}
-            aria-label={spec.fieldLabel || spec.title || 'Reply'}
-            value={text}
-            onInput={(e) => {
+        ${spec.field && (
+          html`<textarea ref=${fieldRef} class="field" rows=${spec.rows || 3} placeholder=${spec.placeholder || ''} aria-label=${spec.fieldLabel || spec.title || 'Reply'} value=${text} onInput=${(e) => {
               const v = e.currentTarget.value;
               setText(v);
               drafts.set(spec.key, v);
-            }}
-            onKeyDown={(e) => {
+            }} onKeyDown=${(e) => {
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && spec.actions?.[0]) {
                 e.preventDefault();
                 runAction(spec.actions[0]);
               }
-            }}
-          />
+            }} />`
         )}
       </div>
       <div class="pop-foot">
-        {(spec.actions || []).map((a, idx) => (
-          <button
-            key={idx}
-            type="button"
-            class={`btn sm${a.cls ? ` ${a.cls}` : ''}`}
-            disabled={busy}
-            onClick={() => runAction(a)}
-          >
-            {a.label}
-          </button>
+        ${(spec.actions || []).map((a, idx) => (
+          html`<button key=${idx} type="button" class=${`btn sm${a.cls ? ` ${a.cls}` : ''}`} disabled=${busy} onClick=${() => runAction(a)}>
+            ${a.label}
+          </button>`
         ))}
-        <button class="btn sm" type="button" onClick={() => store.closePopover(true)}>
-          {spec.closeLabel || (spec.actions?.length ? 'Cancel' : 'Close')}
+        <button class="btn sm" type="button" onClick=${() => store.closePopover(true)}>
+          ${spec.closeLabel || (spec.actions?.length ? 'Cancel' : 'Close')}
         </button>
       </div>
-    </div>
+    </div>`
   );
 }
 
@@ -333,61 +307,38 @@ export function NewItemPopover() {
   };
 
   return (
-    <form
-      ref={formRef}
-      class="popover new-item"
-      role="dialog"
-      aria-modal="false"
-      aria-label="New Item"
-      style={{ position: 'fixed', zIndex: 60 }}
-      onSubmit={submit}
-    >
+    html`<form ref=${formRef} class="popover new-item" role="dialog" aria-modal="false" aria-label="New Item" style=${{ position: 'fixed', zIndex: 60 }} onSubmit=${submit}>
       <div class="pop-head">
         <div class="pop-title">New item</div>
-        <button class="icon-btn" type="button" aria-label="Close" onClick={() => store.closeNewItem(true)}>
-          <Icon name="close" />
+        <button class="icon-btn" type="button" aria-label="Close" onClick=${() => store.closeNewItem(true)}>
+          <${Icon} name="close" />
         </button>
       </div>
       <div class="pop-body">
         <div class="ni-row">
-          <SelectWrap
-            aria-label="Kind"
-            value={kind}
-            onChange={(e) => {
+          <${SelectWrap} aria-label="Kind" value=${kind} onChange=${(e) => {
               const v = e.currentTarget.value;
               setKind(v);
               newItemDraft.kind = v;
-            }}
-          >
+            }}>
             <option value="bug">Bug</option>
             <option value="task">Task</option>
-          </SelectWrap>
-          <SelectWrap
-            aria-label="Block"
-            value={block}
-            onChange={(e) => {
+          <//>
+          <${SelectWrap} aria-label="Block" value=${block} onChange=${(e) => {
               const v = e.currentTarget.value;
               setBlock(v);
               newItemDraft.block = v;
               setPicked(true);
-            }}
-          >
+            }}>
             <option value="">No block yet</option>
-            {blocks.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
+            ${blocks.map((b) => (
+              html`<option key=${b.id} value=${b.id}>
+                ${b.name}
+              </option>`
             ))}
-          </SelectWrap>
+          <//>
         </div>
-        <input
-          ref={titleRef}
-          class="field"
-          type="text"
-          placeholder="What needs fixing or doing?"
-          aria-label="Title"
-          value={title}
-          onInput={(e) => {
+        <input ref=${titleRef} class="field" type="text" placeholder="What needs fixing or doing?" aria-label="Title" value=${title} onInput=${(e) => {
             const v = e.currentTarget.value;
             setTitle(v);
             newItemDraft.title = v;
@@ -398,35 +349,22 @@ export function NewItemPopover() {
                 newItemDraft.block = g;
               }
             }
-          }}
-        />
-        <textarea
-          class="field"
-          rows={3}
-          placeholder="Details (optional)"
-          aria-label="Details"
-          value={detail}
-          onInput={(e) => {
+          }} />
+        <textarea class="field" rows=${3} placeholder="Details (optional)" aria-label="Details" value=${detail} onInput=${(e) => {
             const v = e.currentTarget.value;
             setDetail(v);
             newItemDraft.detail = v;
-          }}
-          onKeyDown={(e) => {
+          }} onKeyDown=${(e) => {
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
               e.preventDefault();
               submit();
             }
-          }}
-        />
+          }} />
       </div>
       <div class="pop-foot">
-        <button class="btn sm confirm" type="submit" disabled={!title.trim()}>
-          Add
-        </button>
-        <button class="btn sm" type="button" onClick={() => store.closeNewItem(true)}>
-          Cancel
-        </button>
+        <button class="btn sm confirm" type="submit" disabled=${!title.trim()}>Add</button>
+        <button class="btn sm" type="button" onClick=${() => store.closeNewItem(true)}>Cancel</button>
       </div>
-    </form>
+    </form>`
   );
 }

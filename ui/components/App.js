@@ -1,19 +1,20 @@
 // Root QueueBox Preact Application: wires global shortcuts, Settings dialog, DnD, and layout regions.
 
-import { useEffect, useRef } from 'preact/hooks';
-import { openSettings, switchRow, appThemeStore } from '../../ui/theme/index.js';
-import { ESC, escapeLayer } from './lib/dom.js';
-import { enableDnd } from './lib/dnd.js';
-import { canNotify, notifyOn, setNotify, store, useStore } from './store.js';
-import { Alerts } from './components/Alerts.jsx';
-import { Inspector } from './components/Inspector.jsx';
-import { MapCanvas } from './components/MapCanvas.jsx';
-import { MenuBar } from './components/MenuBar.jsx';
-import { NewItemPopover, PopoverHost, openHelp } from './components/Popover.jsx';
-import { SideColumn } from './components/SideColumn.jsx';
-import { Tethers } from './components/Tethers.jsx';
-import { Timeline } from './components/Timeline.jsx';
-import { TopBar } from './components/TopBar.jsx';
+import { useEffect, useRef } from '../vendor/preact-hooks.js';
+import { openSettings, switchRow, appThemeStore } from '../theme/index.js';
+import { ESC, escapeLayer } from '../lib/dom.js';
+import { enableDnd } from '../lib/dnd.js';
+import { canNotify, notifyOn, setNotify, store, useStore } from '../store.js';
+import { Alerts } from './Alerts.js';
+import { Inspector } from './Inspector.js';
+import { MapCanvas } from './MapCanvas.js';
+import { MenuBar } from './MenuBar.js';
+import { NewItemPopover, PopoverHost, openHelp } from './Popover.js';
+import { SideColumn } from './SideColumn.js';
+import { Tethers } from './Tethers.js';
+import { Timeline } from './Timeline.js';
+import { TopBar } from './TopBar.js';
+import { html } from '../lib/html.js';
 
 export function App() {
   const s = useStore();
@@ -127,19 +128,19 @@ export function App() {
   }, []);
 
   return (
-    <>
+    html`
       <div class="app" id="app">
-        <MenuBar onOpenSettings={showSettings} onOpenHelp={openHelp} />
-        <TopBar onOpenSettings={showSettings} onOpenHelp={openHelp} />
-        <Alerts />
-        <MapCanvas onRegisterTileMenu={(fn) => (tileMenuRef.current = fn)} />
-        <SideColumn onTileMenu={(...args) => tileMenuRef.current?.(...args)} />
-        <Inspector />
-        <Timeline />
+        <${MenuBar} onOpenSettings=${showSettings} onOpenHelp=${openHelp} />
+        <${TopBar} onOpenSettings=${showSettings} onOpenHelp=${openHelp} />
+        <${Alerts} />
+        <${MapCanvas} onRegisterTileMenu=${(fn) => (tileMenuRef.current = fn)} />
+        <${SideColumn} onTileMenu=${(...args) => tileMenuRef.current?.(...args)} />
+        <${Inspector} />
+        <${Timeline} />
       </div>
-      <Tethers />
-      <PopoverHost />
-      <NewItemPopover />
-    </>
+      <${Tethers} />
+      <${PopoverHost} />
+      <${NewItemPopover} />
+    `
   );
 }

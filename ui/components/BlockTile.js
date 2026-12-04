@@ -1,12 +1,13 @@
 // Declarative BlockTile (used in Map slots AND Up Next / Human / Agent trays) + BlockSocket.
 // Uses a lightweight FLIP rect registry so moving a tile between map and tray glides smoothly.
 
-import { useLayoutEffect, useRef } from 'preact/hooks';
-import { blockMeta, itemCounts, heat, recentToucher, footprints, isStale, presence } from '../../../core/model.js';
-import { agentsInBlock, changesByBlock } from '../../../core/merges.js';
+import { useLayoutEffect, useRef } from '../vendor/preact-hooks.js';
+import { blockMeta, itemCounts, heat, recentToucher, footprints, isStale, presence } from '../../core/model.js';
+import { agentsInBlock, changesByBlock } from '../../core/merges.js';
 import { colorOf, inkOf } from '../lib/dom.js';
 import { useStore } from '../store.js';
-import { AgentFace, Icon, Timer } from './Primitives.jsx';
+import { AgentFace, Icon, Timer } from './Primitives.js';
+import { html } from '../lib/html.js';
 
 const HOUR = 3600_000;
 
@@ -132,21 +133,12 @@ export function BlockTile({ id, inTray = false, order, onContextMenu }) {
   };
 
   return (
-    <div
-      ref={ref}
-      class={cls}
-      data-block={id}
-      tabIndex={0}
-      role="button"
-      title={meta.name}
-      style={style}
-      onContextMenu={(e) => {
+    html`<div ref=${ref} class=${cls} data-block=${id} tabIndex=${0} role="button" title=${meta.name} style=${style} onContextMenu=${(e) => {
         if (onContextMenu) {
           e.preventDefault();
           onContextMenu(id, e.clientX, e.clientY, e.currentTarget);
         }
-      }}
-      onKeyDown={(e) => {
+      }} onKeyDown=${(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           store.select(id);
@@ -157,99 +149,86 @@ export function BlockTile({ id, inTray = false, order, onContextMenu }) {
             onContextMenu(id, r.left + 8, r.bottom + 4, e.currentTarget);
           }
         }
-      }}
-    >
-      <div class="tile-name">{meta.name}</div>
+      }}>
+      <div class="tile-name">${meta.name}</div>
       <div class="tile-badges">
-        {trespass && (
-          <span class="badge danger" title="Edited by an agent that hasn't reserved it">
-            <Icon name="conflict" />
-          </span>
+        ${trespass && (
+          html`<span class="badge danger" title="Edited by an agent that hasn't reserved it">
+            <${Icon} name="conflict" />
+          </span>`
         )}
-        {clash ? (
-          <span class="badge danger" title="Will conflict at merge">
-            <Icon name="branch" />
-            {wtEntry.trees.length}
-          </span>
+        ${clash ? (
+          html`<span class="badge danger" title="Will conflict at merge">
+            <${Icon} name="branch" />
+            ${wtEntry.trees.length}
+          </span>`
         ) : wtEntry && wtEntry.trees.length >= 2 ? (
-          <span class="badge" title="Changed in several worktrees">
-            <Icon name="branch" />
-            {wtEntry.trees.length}
-          </span>
+          html`<span class="badge" title="Changed in several worktrees">
+            <${Icon} name="branch" />
+            ${wtEntry.trees.length}
+          </span>`
         ) : null}
-        {b.test && !b.test.ok && now - b.test.ts < 6 * HOUR && (
-          <span class="badge danger" title="Tests fail">
-            <Icon name="cross" />
-          </span>
+        ${b.test && !b.test.ok && now - b.test.ts < 6 * HOUR && (
+          html`<span class="badge danger" title="Tests fail">
+            <${Icon} name="cross" />
+          </span>`
         )}
-        {c.bug > 0 && (
-          <span class="badge danger" title="Open bugs">
-            <Icon name="bug" />
-            {c.bug}
-          </span>
+        ${c.bug > 0 && (
+          html`<span class="badge danger" title="Open bugs">
+            <${Icon} name="bug" />
+            ${c.bug}
+          </span>`
         )}
-        {c.decision + c.question > 0 && (
-          <span class="badge you" title="Your call">
-            <Icon name="decision" />
-            {c.decision + c.question}
-          </span>
+        ${c.decision + c.question > 0 && (
+          html`<span class="badge you" title="Your call">
+            <${Icon} name="decision" />
+            ${c.decision + c.question}
+          </span>`
         )}
-        {c.task > 0 && (
-          <span class="badge" title="Open tasks">
-            <Icon name="task" />
-            {c.task}
-          </span>
+        ${c.task > 0 && (
+          html`<span class="badge" title="Open tasks">
+            <${Icon} name="task" />
+            ${c.task}
+          </span>`
         )}
-        {b.frozen && (
-          <span class="badge" title="Frozen">
-            <Icon name="lock" />
-          </span>
+        ${b.frozen && (
+          html`<span class="badge" title="Frozen">
+            <${Icon} name="lock" />
+          </span>`
         )}
-        {watchers.length > 0 && (
-          <span class="badge" title="Watched">
-            <Icon name="eye" />
-            {watchers.length}
-          </span>
+        ${watchers.length > 0 && (
+          html`<span class="badge" title="Watched">
+            <${Icon} name="eye" />
+            ${watchers.length}
+          </span>`
         )}
-        {chg && (
-          <>
-            <span class="badge chg-total">
-              +{chg.add} −{chg.del}
-            </span>
-            {chg.overlap.length > 0 && (
-              <span class="badge danger">
-                {chg.overlap.length} {chg.overlap.length === 1 ? 'file overlaps' : 'files overlap'}
-              </span>
+        ${chg && (
+          html`
+            <span class="badge chg-total">+${chg.add} −${chg.del}</span>
+            ${chg.overlap.length > 0 && (
+              html`<span class="badge danger">${chg.overlap.length} ${chg.overlap.length === 1 ? 'file overlaps' : 'files overlap'}</span>`
             )}
-          </>
+          `
         )}
-        {inTray && b.holder && <Timer at={b.since} warn={2 * HOUR} cls="badge" now={now} />}
-        {inTray && !b.holder && b.queued && <Timer at={b.queued.ts} cls="badge" now={now} />}
+        ${inTray && b.holder && html`<${Timer} at=${b.since} warn=${2 * HOUR} cls="badge" now=${now} />`}
+        ${inTray && !b.holder && b.queued && html`<${Timer} at=${b.queued.ts} cls="badge" now=${now} />`}
       </div>
       <div class="feet">
-        {feet.map((a) => (
-          <i
-            key={a}
-            style={{ '--fc': colorOf(st, a), '--fci': inkOf(st, a) }}
-            title="Passed through"
-          >
-            <AgentFace agent={st.agents[a]} />
-          </i>
+        ${feet.map((a) => (
+          html`<i key=${a} style=${{ '--fc': colorOf(st, a), '--fci': inkOf(st, a) }} title="Passed through">
+            <${AgentFace} agent=${st.agents[a]} />
+          </i>`
         ))}
       </div>
-      <span class="pulse" hidden={!pulsing} />
-      {lens === 'changes' && chg && (
-        <div class={`chg-bar${chg.overlap.length ? ' overlap' : ''}`} aria-hidden="true">
-          {chg.agents.map((a, idx) => (
-            <i
-              key={a.agent || idx}
-              class={`seg ${a.stage}`}
-              style={{ flexGrow: Math.max(1, a.add + a.del), '--sc': a.agent ? colorOf(st, a.agent) : 'var(--text-dim)' }}
-            />
+      <span class="pulse" hidden=${!pulsing} />
+      ${lens === 'changes' && chg && (
+        html`<div class=${`chg-bar${chg.overlap.length ? ' overlap' : ''}`} aria-hidden="true">
+          ${chg.agents.map((a, idx) => (
+            html`<i key=${a.agent || idx} class=${`seg ${a.stage}`} style=${{ flexGrow: Math.max(1, a.add + a.del), '--sc': a.agent ? colorOf(st, a.agent) : 'var(--text-dim)' }} />`
           ))}
-        </div>
+        </div>`
       )}
-    </div>
+    </div>`
   );
 }
 
@@ -279,36 +258,29 @@ export function BlockSocket({ id }) {
     : undefined;
 
   return (
-    <div
-      class={cls}
-      data-socket={id}
-      hidden={!away}
-      title={b.holder ? 'Reserved' : 'Up next'}
-      style={style}
-      onClick={() => store.select(id)}
-    >
-      <div class="sk-name">{meta.name}</div>
+    html`<div class=${cls} data-socket=${id} hidden=${!away} title=${b.holder ? 'Reserved' : 'Up next'} style=${style} onClick=${() => store.select(id)}>
+      <div class="sk-name">${meta.name}</div>
       <div class="sk-foot">
         <span class="sk-who">
-          {b.holder ? (
-            <>
+          ${b.holder ? (
+            html`
               <span class="dot">
-                <AgentFace agent={a} />
+                <${AgentFace} agent=${a} />
               </span>
-              <span class="sk-agent">{a?.name || ''}</span>
-            </>
+              <span class="sk-agent">${a?.name || ''}</span>
+            `
           ) : (
-            <span class="sk-agent">Next</span>
+            html`<span class="sk-agent">Next</span>`
           )}
         </span>
         <span class="sk-time">
-          {b.holder ? (
-            <Timer at={b.since} warn={2 * HOUR} now={now} />
+          ${b.holder ? (
+            html`<${Timer} at=${b.since} warn=${2 * HOUR} now=${now} />`
           ) : b.queued ? (
-            <Timer at={b.queued.ts} now={now} />
+            html`<${Timer} at=${b.queued.ts} now=${now} />`
           ) : null}
         </span>
       </div>
-    </div>
+    </div>`
   );
 }

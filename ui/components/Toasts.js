@@ -1,8 +1,9 @@
 // Toast notifications mounted inside #map-wrap on desktop or fixed on phone.
 
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from '../vendor/preact-hooks.js';
 import { bindToasts } from '../lib/dom.js';
-import { Icon } from './Primitives.jsx';
+import { Icon } from './Primitives.js';
+import { html } from '../lib/html.js';
 
 const TOAST_MS = 6500;
 
@@ -43,43 +44,27 @@ export function Toasts({ inMap = true }) {
   if (!items.length) return null;
 
   return (
-    <div class={`toasts${inMap ? ' in-map' : ''}`} role="status" aria-live="polite">
-      {items.map((t) => (
-        <div
-          key={t.id}
-          class={`toast ${t.kind}${t.out ? ' out' : ''}`}
-          onPointerEnter={() => clearTimeout(timers.current.get(t.id))}
-          onPointerLeave={() => arm(t.id)}
-          onClick={() => dismiss(t.id)}
-        >
-          <span class="toast-text">{t.text}</span>
-          {t.action && (
-            <button
-              class="btn sm toast-act"
-              type="button"
-              onClick={(e) => {
+    html`<div class=${`toasts${inMap ? ' in-map' : ''}`} role="status" aria-live="polite">
+      ${items.map((t) => (
+        html`<div key=${t.id} class=${`toast ${t.kind}${t.out ? ' out' : ''}`} onPointerEnter=${() => clearTimeout(timers.current.get(t.id))} onPointerLeave=${() => arm(t.id)} onClick=${() => dismiss(t.id)}>
+          <span class="toast-text">${t.text}</span>
+          ${t.action && (
+            html`<button class="btn sm toast-act" type="button" onClick=${(e) => {
                 e.stopPropagation();
                 t.action.run();
                 dismiss(t.id);
-              }}
-            >
-              {t.action.label}
-            </button>
+              }}>
+              ${t.action.label}
+            </button>`
           )}
-          <button
-            class="toast-close"
-            type="button"
-            aria-label="Dismiss"
-            title="Dismiss"
-            onClick={(e) => {
+          <button class="toast-close" type="button" aria-label="Dismiss" title="Dismiss" onClick=${(e) => {
               e.stopPropagation();
               dismiss(t.id);
-            }}
-          >
-            <Icon name="close" />
+            }}>
+            <${Icon} name="close" />
           </button>
-        </div>
+        </div>`
       ))}
-    </div>
+    </div>`
   );
 }

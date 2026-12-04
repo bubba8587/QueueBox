@@ -1,7 +1,7 @@
 // Dragging tiles and item rows between the map, the agent windows, and Up next.
 // Uses pointer events: mouse drags immediately after 5px, touch drags after a 340ms long-press.
 
-import { HUMAN, UNMAPPED } from '../../../core/model.js';
+import { HUMAN, UNMAPPED } from '../../core/model.js';
 
 export function enableDnd(store) {
   let press = null;

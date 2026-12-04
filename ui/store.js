@@ -1,7 +1,7 @@
 // Shared reactive store for the QueueBox Preact UI.
 // Holds board state, live/replay fold, worktrees, sessions, UI filters, popovers, and all board actions.
 
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from './vendor/preact-hooks.js';
 import {
   HUMAN,
   apply,
@@ -16,7 +16,7 @@ import {
   readsSoon,
   suggestionPlan,
   undoApplyEvents,
-} from '../../core/model.js';
+} from '../core/model.js';
 
 const NOW_MS = 20 * 60_000;
 export function isNow(st, agentId, blockId, now) {
@@ -30,8 +30,8 @@ export function isNow(st, agentId, blockId, now) {
   }
   return Object.values(st.items).some((it) => it.block === blockId && it.assignee === agentId && it.status === 'doing');
 }
-import { blockForPath } from '../../core/glob.js';
-import { agentsInWorktree, agentsInBlock, blocksOf, worktreeLabel, mergeChecks, mergeCommand } from '../../core/merges.js';
+import { blockForPath } from '../core/glob.js';
+import { agentsInWorktree, agentsInBlock, blocksOf, worktreeLabel, mergeChecks, mergeCommand } from '../core/merges.js';
 import { connect } from './lib/source.js';
 import { toast, copyText, storageGet, storageSet } from './lib/dom.js';
 

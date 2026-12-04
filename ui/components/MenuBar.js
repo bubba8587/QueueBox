@@ -1,8 +1,9 @@
 // Top menubar (Board, Edit, View, Help), styled after Solenoid's menubar.
 
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from '../vendor/preact-hooks.js';
 import { ESC, escapeLayer } from '../lib/dom.js';
 import { useStore } from '../store.js';
+import { html } from '../lib/html.js';
 
 export function MenuBar({ onOpenSettings, onOpenHelp }) {
   const store = useStore();
@@ -90,47 +91,32 @@ export function MenuBar({ onOpenSettings, onOpenHelp }) {
   };
 
   return (
-    <nav class="menubar" id="menubar" aria-label="Menus" ref={barRef} onKeyDown={onKeyDown}>
-      {menus.map((m, i) => (
-        <div class="menubar-item" key={i}>
-          <button
-            type="button"
-            class={`menubar-top${open === i ? ' open' : ''}`}
-            data-i={i}
-            aria-haspopup="menu"
-            aria-expanded={String(open === i)}
-            onClick={() => setOpen(open === i ? null : i)}
-            onPointerOver={() => open !== null && open !== i && setOpen(i)}
-          >
-            {m.label}
+    html`<nav class="menubar" id="menubar" aria-label="Menus" ref=${barRef} onKeyDown=${onKeyDown}>
+      ${menus.map((m, i) => (
+        html`<div class="menubar-item" key=${i}>
+          <button type="button" class=${`menubar-top${open === i ? ' open' : ''}`} data-i=${i} aria-haspopup="menu" aria-expanded=${String(open === i)} onClick=${() => setOpen(open === i ? null : i)} onPointerOver=${() => open !== null && open !== i && setOpen(i)}>
+            ${m.label}
           </button>
-          {open === i && (
-            <div class="menubar-drop" role="menu">
-              {m.items.map((it, j) =>
+          ${open === i && (
+            html`<div class="menubar-drop" role="menu">
+              ${m.items.map((it, j) =>
                 it.sep ? (
-                  <div class="menubar-sep" key={j} />
+                  html`<div class="menubar-sep" key=${j} />`
                 ) : (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    class="menubar-opt"
-                    data-j={j}
-                    key={j}
-                    onClick={() => {
+                  html`<button type="button" role="menuitem" class="menubar-opt" data-j=${j} key=${j} onClick=${() => {
                       setOpen(null);
                       it.run();
-                    }}
-                  >
-                    <span class="menubar-check">{it.checked?.() ? '✓' : ''}</span>
-                    <span class="menubar-label">{it.label}</span>
-                    {it.shortcut && <span class="menubar-key">{it.shortcut}</span>}
-                  </button>
+                    }}>
+                    <span class="menubar-check">${it.checked?.() ? '✓' : ''}</span>
+                    <span class="menubar-label">${it.label}</span>
+                    ${it.shortcut && html`<span class="menubar-key">${it.shortcut}</span>`}
+                  </button>`
                 ),
               )}
-            </div>
+            </div>`
           )}
-        </div>
+        </div>`
       ))}
-    </nav>
+    </nav>`
   );
 }

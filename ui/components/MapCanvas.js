@@ -1,7 +1,7 @@
 // MapCanvas: districts, slots/sockets/tiles, shelf-packing DP, free-layout district drag + undo/redo,
 // pan/zoom/pinch camera, minimap, zoom controls, block/district context menu, and idle card.
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from '../vendor/preact-hooks.js';
 import {
   HUMAN,
   UNMAPPED,
@@ -11,8 +11,8 @@ import {
   itemCounts,
   presence,
   recentToucher,
-} from '../../../core/model.js';
-import { agentsInBlock } from '../../../core/merges.js';
+} from '../../core/model.js';
+import { agentsInBlock } from '../../core/merges.js';
 import {
   ESC,
   colorOf,
@@ -25,11 +25,12 @@ import {
   uiScale,
 } from '../lib/dom.js';
 import { store, useStore } from '../store.js';
-import { BlockSocket, BlockTile, isBlockActive } from './BlockTile.jsx';
-import { openHelp } from './Popover.jsx';
-import { AgentFace, Icon } from './Primitives.jsx';
-import { Toasts } from './Toasts.jsx';
-import { WorktreeBar } from './WorktreeBar.jsx';
+import { BlockSocket, BlockTile, isBlockActive } from './BlockTile.js';
+import { openHelp } from './Popover.js';
+import { AgentFace, Icon } from './Primitives.js';
+import { Toasts } from './Toasts.js';
+import { WorktreeBar } from './WorktreeBar.js';
+import { html } from '../lib/html.js';
 
 const MIN_ZOOM = 0.2;
 const MAX_ZOOM = 2.5;
@@ -970,15 +971,8 @@ export function MapCanvas({ onRegisterTileMenu }) {
     }
 
     return (
-      <section
-        key={d.id}
-        class={`district${d.up ? ' nested' : ''}${isCollapsed ? ' collapsed' : ''}`}
-        data-district={d.id}
-        hidden={isHidden}
-      >
-        <div
-          class="district-head"
-          onContextMenu={(e) => {
+      html`<section key=${d.id} class=${`district${d.up ? ' nested' : ''}${isCollapsed ? ' collapsed' : ''}`} data-district=${d.id} hidden=${isHidden}>
+        <div class="district-head" onContextMenu=${(e) => {
             e.preventDefault();
             setMenu({
               x: e.clientX,
@@ -988,168 +982,118 @@ export function MapCanvas({ onRegisterTileMenu }) {
                 { label: isCollapsed ? 'Expand District' : 'Collapse District', run: () => toggleCollapse(d.id) },
               ],
             });
-          }}
-        >
-          <span
-            class="district-label"
-            onPointerDown={(e) => startDistrictDrag(d, e)}
-          >
-            {d.name}
+          }}>
+          <span class="district-label" onPointerDown=${(e) => startDistrictDrag(d, e)}>
+            ${d.name}
           </span>
-          <button
-            class="icon-btn district-fold"
-            type="button"
-            aria-expanded={String(!isCollapsed)}
-            aria-label={`${isCollapsed ? 'Expand' : 'Collapse'} ${d.name}`}
-            title={isCollapsed ? 'Expand' : 'Collapse to one card'}
-            onClick={() => toggleCollapse(d.id)}
-          >
-            <Icon name="chev" />
+          <button class="icon-btn district-fold" type="button" aria-expanded=${String(!isCollapsed)} aria-label=${`${isCollapsed ? 'Expand' : 'Collapse'} ${d.name}`} title=${isCollapsed ? 'Expand' : 'Collapse to one card'} onClick=${() => toggleCollapse(d.id)}>
+            <${Icon} name="chev" />
           </button>
         </div>
-
-        {isCollapsed && sum && (
-          <div
-            class={`dsum${sum.conflict ? ' conflict' : ''}${sum.selected ? ' selected' : ''}${!sum.any ? ' dim' : ''}${sum.match ? ' match' : ''}`}
-            style={{ '--lv': `${Math.round(sum.lv)}%`, '--lc': sum.lc || 'var(--surface)' }}
-            title="Collapsed district"
-            onClick={() => toggleCollapse(d.id)}
-          >
-            <div class="tile-name">{d.name}</div>
+        ${isCollapsed && sum && (
+          html`<div class=${`dsum${sum.conflict ? ' conflict' : ''}${sum.selected ? ' selected' : ''}${!sum.any ? ' dim' : ''}${sum.match ? ' match' : ''}`} style=${{ '--lv': `${Math.round(sum.lv)}%`, '--lc': sum.lc || 'var(--surface)' }} title="Collapsed district" onClick=${() => toggleCollapse(d.id)}>
+            <div class="tile-name">${d.name}</div>
             <div class="tile-badges">
-              <span class="badge">{sum.n} blocks</span>
-              {sum.conflict > 0 && (
-                <span class="badge danger" title="Conflicts">
-                  <Icon name="conflict" />
-                  {sum.conflict}
-                </span>
+              <span class="badge">${sum.n} blocks</span>
+              ${sum.conflict > 0 && (
+                html`<span class="badge danger" title="Conflicts">
+                  <${Icon} name="conflict" />
+                  ${sum.conflict}
+                </span>`
               )}
-              {sum.fail > 0 && (
-                <span class="badge danger" title="Failing tests">
-                  <Icon name="cross" />
-                  {sum.fail}
-                </span>
+              ${sum.fail > 0 && (
+                html`<span class="badge danger" title="Failing tests">
+                  <${Icon} name="cross" />
+                  ${sum.fail}
+                </span>`
               )}
-              {sum.bug > 0 && (
-                <span class="badge danger" title="Open bugs">
-                  <Icon name="bug" />
-                  {sum.bug}
-                </span>
+              ${sum.bug > 0 && (
+                html`<span class="badge danger" title="Open bugs">
+                  <${Icon} name="bug" />
+                  ${sum.bug}
+                </span>`
               )}
-              {sum.calls > 0 && (
-                <span class="badge you" title="Your call">
-                  <Icon name="decision" />
-                  {sum.calls}
-                </span>
+              ${sum.calls > 0 && (
+                html`<span class="badge you" title="Your call">
+                  <${Icon} name="decision" />
+                  ${sum.calls}
+                </span>`
               )}
-              {sum.task > 0 && (
-                <span class="badge" title="Open tasks">
-                  <Icon name="task" />
-                  {sum.task}
-                </span>
+              ${sum.task > 0 && (
+                html`<span class="badge" title="Open tasks">
+                  <${Icon} name="task" />
+                  ${sum.task}
+                </span>`
               )}
-              {sum.queued > 0 && (
-                <span class="badge" title="Up next">
-                  <Icon name="queue" />
-                  {sum.queued}
-                </span>
+              ${sum.queued > 0 && (
+                html`<span class="badge" title="Up next">
+                  <${Icon} name="queue" />
+                  ${sum.queued}
+                </span>`
               )}
-              {sum.frozen > 0 && (
-                <span class="badge" title="Frozen">
-                  <Icon name="lock" />
-                  {sum.frozen}
-                </span>
+              ${sum.frozen > 0 && (
+                html`<span class="badge" title="Frozen">
+                  <${Icon} name="lock" />
+                  ${sum.frozen}
+                </span>`
               )}
             </div>
             <div class="feet">
-              {[...sum.holders].slice(0, 4).map((a) => (
-                <i key={a} style={{ '--fc': colorOf(st, a), '--fci': inkOf(st, a) }} title="Reserves a block here">
-                  <AgentFace agent={st.agents[a]} />
-                </i>
+              ${[...sum.holders].slice(0, 4).map((a) => (
+                html`<i key=${a} style=${{ '--fc': colorOf(st, a), '--fci': inkOf(st, a) }} title="Reserves a block here">
+                  <${AgentFace} agent=${st.agents[a]} />
+                </i>`
               ))}
             </div>
-          </div>
+          </div>`
         )}
-
-        <div class="district-grid" hidden={isCollapsed}>
-          {d.own.map((bid) => {
+        <div class="district-grid" hidden=${isCollapsed}>
+          ${d.own.map((bid) => {
             const b = st?.blocks?.[bid];
             const away = !!(b?.holder || b?.queued?.whole);
             return (
-              <div class="slot" key={bid} data-slot={bid} hidden={!!slotHidden.get(bid)}>
-                <BlockSocket id={bid} />
-                {!away && <BlockTile id={bid} inTray={false} onContextMenu={openBlockMenu} />}
-              </div>
+              html`<div class="slot" key=${bid} data-slot=${bid} hidden=${!!slotHidden.get(bid)}>
+                <${BlockSocket} id=${bid} />
+                ${!away && html`<${BlockTile} id=${bid} inTray=${false} onContextMenu=${openBlockMenu} />`}
+              </div>`
             );
           })}
-          {d.kids.map(renderDistrict)}
+          ${d.kids.map(renderDistrict)}
         </div>
-      </section>
+      </section>`
     );
   };
 
   return (
-    <main class="map-wrap" id="map-wrap" data-drop="map" aria-label="Blocks" ref={wrapRef}>
-      <WorktreeBar />
-      <div class="map" id="map" ref={rootRef} data-lv={layoutVersion}>
-        {s.bootError ? (
-          <p class="boot">The board didn't load: {s.bootError}</p>
+    html`<main class="map-wrap" id="map-wrap" data-drop="map" aria-label="Blocks" ref=${wrapRef}>
+      <${WorktreeBar} />
+      <div class="map" id="map" ref=${rootRef} data-lv=${layoutVersion}>
+        ${s.bootError ? (
+          html`<p class="boot">The board didn't load: ${s.bootError}</p>`
         ) : !board || !st ? (
-          <p class="boot">Loading</p>
+          html`<p class="boot">Loading</p>`
         ) : (
           roots.map(renderDistrict)
         )}
       </div>
-
-      {idleCardInfo && (
-        <div class="idle-card" role="status">
-          <p>{idleCardInfo.words}</p>
+      ${idleCardInfo && (
+        html`<div class="idle-card" role="status">
+          <p>${idleCardInfo.words}</p>
           <div class="idle-acts">
-            {idleCardInfo.fresh && (
-              <button
-                class="btn sm"
-                type="button"
-                onClick={(e) => openHelp(document.querySelector('button[aria-label="Help"]') || e.currentTarget)}
-              >
-                Help
-              </button>
+            ${idleCardInfo.fresh && (
+              html`<button class="btn sm" type="button" onClick=${(e) => openHelp(document.querySelector('button[aria-label="Help"]') || e.currentTarget)}>Help</button>`
             )}
-            {(idleCardInfo.hasAgents || idleCardInfo.fresh) && (
-              <button
-                class="btn sm"
-                type="button"
-                onClick={() => store.openNewItem(document.getElementById('new-item'))}
-              >
-                New Item
-              </button>
+            ${(idleCardInfo.hasAgents || idleCardInfo.fresh) && (
+              html`<button class="btn sm" type="button" onClick=${() => store.openNewItem(document.getElementById('new-item'))}>New Item</button>`
             )}
-            <button
-              class="btn sm confirm"
-              type="button"
-              title="Start a Claude Code session in the main checkout that takes the next queued work"
-              onClick={() => store.startAgent('')}
-            >
-              Start an Agent
-            </button>
-            <button
-              class="icon-btn"
-              type="button"
-              aria-label="Hide this"
-              title="Hide"
-              onClick={() => store.hideIdleCard()}
-            >
-              <Icon name="close" />
+            <button class="btn sm confirm" type="button" title="Start a Claude Code session in the main checkout that takes the next queued work" onClick=${() => store.startAgent('')}>Start an Agent</button>
+            <button class="icon-btn" type="button" aria-label="Hide this" title="Hide" onClick=${() => store.hideIdleCard()}>
+              <${Icon} name="close" />
             </button>
           </div>
-        </div>
+        </div>`
       )}
-
-      <div
-        class="map-mini"
-        ref={miniRef}
-        hidden
-        aria-hidden="true"
-        onPointerDown={(e) => {
+      <div class="map-mini" ref=${miniRef} hidden aria-hidden="true" onPointerDown=${(e) => {
           if (e.button !== 0) return;
           e.preventDefault();
           const el = e.currentTarget;
@@ -1164,81 +1108,42 @@ export function MapCanvas({ onRegisterTileMenu }) {
           el.addEventListener('pointermove', onMove);
           el.addEventListener('pointerup', onUp);
           el.addEventListener('pointercancel', onUp);
-        }}
-      />
-
+        }} />
       <div class="map-ctrl">
-        <button
-          class="icon-btn map-tidy"
-          type="button"
-          title="Tidy: pack the districts again (T)"
-          aria-label="Tidy the map"
-          onClick={tidy}
-        >
-          <Icon name="tidy" />
+        <button class="icon-btn map-tidy" type="button" title="Tidy: pack the districts again (T)" aria-label="Tidy the map" onClick=${tidy}>
+          <${Icon} name="tidy" />
         </button>
-        <button
-          class="icon-btn map-zoom"
-          type="button"
-          title="Zoom out"
-          aria-label="Zoom out"
-          onClick={() => zoomBy(1 / ZOOM_STEP)}
-        >
+        <button class="icon-btn map-zoom" type="button" title="Zoom out" aria-label="Zoom out" onClick=${() => zoomBy(1 / ZOOM_STEP)}>
           <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
           </svg>
         </button>
-        <button
-          class="icon-btn map-zoom"
-          type="button"
-          title="Zoom in"
-          aria-label="Zoom in"
-          onClick={() => zoomBy(ZOOM_STEP)}
-        >
+        <button class="icon-btn map-zoom" type="button" title="Zoom in" aria-label="Zoom in" onClick=${() => zoomBy(ZOOM_STEP)}>
           <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M3.5 8h9M8 3.5v9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
           </svg>
         </button>
-        <button
-          class="icon-btn map-fit"
-          type="button"
-          title="Fit the map"
-          aria-label="Fit the map"
-          onClick={home}
-        >
-          <Icon name="fit" />
+        <button class="icon-btn map-fit" type="button" title="Fit the map" aria-label="Fit the map" onClick=${home}>
+          <${Icon} name="fit" />
         </button>
       </div>
-
-      {menu && (
-        <div
-          ref={menuRef}
-          class="map-menu"
-          role="menu"
-          style={{ position: 'fixed', left: `${Math.min(menu.x, innerWidth - 180)}px`, top: `${Math.min(menu.y, innerHeight - 200)}px`, zIndex: 70 }}
-        >
-          {menu.items.map((it, i) =>
+      ${menu && (
+        html`<div ref=${menuRef} class="map-menu" role="menu" style=${{ position: 'fixed', left: `${Math.min(menu.x, innerWidth - 180)}px`, top: `${Math.min(menu.y, innerHeight - 200)}px`, zIndex: 70 }}>
+          ${menu.items.map((it, i) =>
             it.sep ? (
-              <div class="menubar-sep" key={i} />
+              html`<div class="menubar-sep" key=${i} />`
             ) : (
-              <button
-                key={i}
-                type="button"
-                role="menuitem"
-                class="menubar-opt"
-                onClick={() => {
+              html`<button key=${i} type="button" role="menuitem" class="menubar-opt" onClick=${() => {
                   closeMenu(false);
                   it.run();
-                }}
-              >
-                <span class="menubar-label">{it.label}</span>
-              </button>
+                }}>
+                <span class="menubar-label">${it.label}</span>
+              </button>`
             ),
           )}
-        </div>
+        </div>`
       )}
-
-      <Toasts inMap={!isPhone()} />
-    </main>
+      <${Toasts} inMap=${!isPhone()} />
+    </main>`
   );
 }

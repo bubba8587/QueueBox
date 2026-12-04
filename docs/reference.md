@@ -139,7 +139,8 @@ The page sends the same changes to `POST /api/board` (`{ "op": "split", "block":
 | `cli.js`, `qb` | the command line |
 | `server.js` | the HTTP server: the page, the board, the log, a server-sent event stream tailing the log |
 | `hooks/` | the Claude Code hook script and its installer |
-| `ui/` | the page: map, windows, timeline, inspector, drag and drop, tethers |
+| `ui/` | the page, plain ES modules with no build step: `app.js` starts it, `store.js` holds its state, `components/` are Preact components written with `htm` templates (map, windows, timeline, inspector, tethers), `lib/` the DOM helpers, drag and drop and the event source |
+| `ui/vendor/` | Preact and htm, copied from `node_modules` by `npm run vendor-ui`; not edited here |
 | `ui/theme/` | Solenoid's theme kit, vendored; regenerated from Solenoid's `tools/solenoid-theme/sync.mjs`, not edited here |
 | `scripts/` | `qb init`'s drafter, the browser smoke test (`smoke.js`, on a board seeded from `test/fixtures/`, and the stress board), the stress board (`stress.js --keep` serves it: 20 agents, 5,000 items, 48,000 events) |
 | `test/` | `node --test test/*.test.js`; `fixtures/` holds a recorded session the smoke test and a try-out board start from |

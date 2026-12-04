@@ -1,11 +1,12 @@
 // Top bar: brand, connection pill, lens switcher, Active/Items/New Item tools, search box, and Solenoid appTools.
 
-import { useEffect, useRef } from 'preact/hooks';
-import { agentName, clock } from '../../../core/model.js';
-import { appTools, toolButton, ICONS } from '../../../ui/theme/index.js';
+import { useEffect, useRef } from '../vendor/preact-hooks.js';
+import { agentName, clock } from '../../core/model.js';
+import { appTools, toolButton, ICONS } from '../theme/index.js';
 import { ESC, escapeLayer, icon, toast } from '../lib/dom.js';
 import { useStore } from '../store.js';
-import { Icon } from './Primitives.jsx';
+import { Icon } from './Primitives.js';
+import { html } from '../lib/html.js';
 
 const CONN_LABELS = { snapshot: 'Snapshot', offline: 'Reconnecting', connecting: 'Connecting' };
 
@@ -81,91 +82,40 @@ export function TopBar({ onOpenSettings, onOpenHelp }) {
   };
 
   return (
-    <header class="topbar" ref={headerRef}>
+    html`<header class="topbar" ref=${headerRef}>
       <div class="brand">
-        <span class="wordmark">
-          <span class="mark" aria-hidden="true">
-            <i>[</i>Q<i>]</i>
-          </span>
-          QueueBox
-        </span>
+        <span class="wordmark"><span class="mark" aria-hidden="true"><i>[</i>Q<i>]</i></span>QueueBox</span>
         <span class="board-name" id="board-name">
-          {store.bootError ? 'not connected' : store.board?.name || ''}
+          ${store.bootError ? 'not connected' : store.board?.name || ''}
         </span>
       </div>
-      <span class={`conn ${mode}`} id="conn" hidden={mode === 'live'}>
+      <span class=${`conn ${mode}`} id="conn" hidden=${mode === 'live'}>
         <i />
-        <span>{connText}</span>
+        <span>${connText}</span>
       </span>
       <div class="spacer" />
       <div class="seg" id="lens" role="group" aria-label="Map lens">
-        {[
+        ${[
           ['work', 'Work'],
           ['heat', 'Heat'],
           ['changes', 'Changes'],
         ].map(([id, label]) => (
-          <button
-            type="button"
-            key={id}
-            data-lens={id}
-            aria-pressed={String(store.lens === id)}
-            onClick={() => store.setLens(id)}
-          >
-            {label}
-          </button>
+          html`<button type="button" key=${id} data-lens=${id} aria-pressed=${String(store.lens === id)} onClick=${() => store.setLens(id)}>
+            ${label}
+          </button>`
         ))}
       </div>
-      <button
-        class="tool"
-        id="active-only"
-        type="button"
-        aria-pressed={String(!!store.activeOnly)}
-        title="Hide blocks with nothing going on"
-        onClick={() => store.setActiveOnly(!store.activeOnly)}
-      >
-        <span class="box" />
-        Active
-      </button>
-      <button
-        class="tool"
-        id="items-btn"
-        type="button"
-        aria-pressed={String(store.listOpen && !store.selected)}
-        title="Every open item on the board"
-        onClick={() => store.toggleList()}
-      >
-        Items
-      </button>
-      <button
-        class="tool"
-        id="new-item"
-        type="button"
-        aria-haspopup="dialog"
-        aria-expanded={String(!!store.newItemAnchor)}
-        title="File a bug or task (N)"
-        onClick={(e) => store.openNewItem(e.currentTarget)}
-      >
-        New Item
-      </button>
+      <button class="tool" id="active-only" type="button" aria-pressed=${String(!!store.activeOnly)} title="Hide blocks with nothing going on" onClick=${() => store.setActiveOnly(!store.activeOnly)}><span class="box" />Active</button>
+      <button class="tool" id="items-btn" type="button" aria-pressed=${String(store.listOpen && !store.selected)} title="Every open item on the board" onClick=${() => store.toggleList()}>Items</button>
+      <button class="tool" id="new-item" type="button" aria-haspopup="dialog" aria-expanded=${String(!!store.newItemAnchor)} title="File a bug or task (N)" onClick=${(e) => store.openNewItem(e.currentTarget)}>New Item</button>
       <label class="search">
         <span id="search-ic">
-          <Icon name="search" />
+          <${Icon} name="search" />
         </span>
-        <input
-          ref={searchRef}
-          id="search"
-          type="search"
-          placeholder="Search"
-          aria-label="Find a block or a file path"
-          autocomplete="off"
-          spellcheck={false}
-          value={store.searchText}
-          onInput={(e) => store.setSearch(e.currentTarget.value)}
-          onKeyDown={onSearchKeyDown}
-        />
+        <input ref=${searchRef} id="search" type="search" placeholder="Search" aria-label="Find a block or a file path" autocomplete="off" spellcheck=${false} value=${store.searchText} onInput=${(e) => store.setSearch(e.currentTarget.value)} onKeyDown=${onSearchKeyDown} />
         <kbd>/</kbd>
       </label>
-      <div id="app-tools" ref={toolsMountRef} />
-    </header>
+      <div id="app-tools" ref=${toolsMountRef} />
+    </header>`
   );
 }

@@ -1,6 +1,6 @@
 // Small browser helpers, icon SVG paths, timers, colors, and the global Escape layer stack.
 
-import { HUMAN } from '../../../core/model.js';
+import { HUMAN } from '../../core/model.js';
 
 export const P = {
   bug: '<path d="M8 4.2c1.6 0 2.8 1.2 2.8 2.9v3.1c0 1.7-1.3 3.1-2.8 3.1s-2.8-1.4-2.8-3.1V7.1C5.2 5.4 6.4 4.2 8 4.2Z"/><path d="M6.3 4.6 5.2 3M9.7 4.6 10.8 3M5.2 8H3M5.2 11H3.4M10.8 8H13M10.8 11h1.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>',
@@ -198,7 +198,7 @@ export function trimPaths(text) {
   return String(text || '').replace(/(?:\/[\w.@+-]+){3,}/g, (m) => m.split('/').slice(-2).join('/'));
 }
 
-// Toast queue (managed via callbacks so Toasts.jsx renders declaratively).
+// Toast queue (managed via callbacks so Toasts.js renders declaratively).
 let toastListener = null;
 let toastSeq = 0;
 
