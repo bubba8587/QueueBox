@@ -6,9 +6,9 @@
 // Worktrees of one repository share the main checkout's board and live log.
 
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import lockfile from 'proper-lockfile';
 import { createState, apply, reduce, checkEvent, makeEvent, HUMAN } from './model.js';
 import { planBoardOp } from './board-ops.js';
 import { gitFiles } from './files.js';
@@ -83,19 +83,8 @@ function liveDirFor(boardDir) {
 
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-function alive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err.code === 'EPERM';
-  }
-}
-
 // A lock whose holder is still running is never broken unless it is this old (a stopped or hung process).
 const LOCK_MAX_MS = 60_000;
-// A lock file with nothing readable in it (being written this instant, or a folder from an older QueueBox).
-const LOCK_BLANK_MS = 10_000;
 // The tail of the log a fold remembers, to tell an appended log from one rewritten under it.
 const MARK = 64;
 
@@ -127,177 +116,52 @@ export function openStore(boardDir = findBoardDir(), { cwd = process.cwd(), lock
     return parseLines(buf, 0, buf.lastIndexOf(10) + 1);
   }
 
-  function tryAcquireLock(mine) {
-    try {
-      fs.writeFileSync(lockPath, mine, { flag: 'wx' });
-      return true;
-    } catch (err) {
-      if (err.code === 'EEXIST') return false;
-      throw err;
-    }
-  }
+  const lockOpts = () => ({ lockfilePath: lockPath, stale: LOCK_MAX_MS, realpath: false });
 
   function withLock(fn) {
     fs.mkdirSync(live, { recursive: true });
-    const nonce = crypto.randomBytes(9).toString('hex');
-    const mine = JSON.stringify({ pid: process.pid, host: os.hostname(), nonce, ts: Date.now() });
     const deadline = Date.now() + lockWaitMs;
+    let release;
     for (;;) {
-      if (tryAcquireLock(mine)) break;
-      // Breaking a stale lock retries at once, but never past the deadline (a rename that keeps failing can't spin).
-      if (breakIfStale() && Date.now() <= deadline) continue;
-      if (Date.now() > deadline) throw new Error(`The board is locked (${lockPath}) by a process that is still running. If no qb command or hook is, delete that file.`);
-      pause(10);
+      try {
+        release = lockfile.lockSync(live, lockOpts());
+        break;
+      } catch (err) {
+        if (err.code !== 'ELOCKED') throw err;
+        if (Date.now() > deadline) throw new Error(`The board is locked (${lockPath}) by a process that is still running. If no qb command or hook is, delete that file.`);
+        pause(10);
+      }
     }
     try {
       return fn();
     } finally {
-      release(nonce);
+      try {
+        release();
+      } catch {
+        // Already released or removed.
+      }
     }
   }
 
   // Non-blocking lock for the HTTP server: backs off with setTimeout instead of Atomics.wait so the event loop stays free.
   async function withLockAsync(fn) {
     fs.mkdirSync(live, { recursive: true });
-    const nonce = crypto.randomBytes(9).toString('hex');
-    const mine = JSON.stringify({ pid: process.pid, host: os.hostname(), nonce, ts: Date.now() });
     const deadline = Date.now() + lockWaitMs;
+    let release;
     for (;;) {
-      if (tryAcquireLock(mine)) break;
-      if (breakIfStale() && Date.now() <= deadline) continue;
-      if (Date.now() > deadline) throw new Error(`The board is locked (${lockPath}) by a process that is still running. If no qb command or hook is, delete that file.`);
-      await new Promise((r) => setTimeout(r, 10));
+      try {
+        release = await lockfile.lock(live, lockOpts());
+        break;
+      } catch (err) {
+        if (err.code !== 'ELOCKED') throw err;
+        if (Date.now() > deadline) throw new Error(`The board is locked (${lockPath}) by a process that is still running. If no qb command or hook is, delete that file.`);
+        await new Promise((r) => setTimeout(r, 10));
+      }
     }
     try {
       return await fn();
     } finally {
-      release(nonce);
-    }
-  }
-
-  // Only ever this writer's own lock: one broken as stale and taken by another writer stays theirs. A done mark
-  // goes down first, because a breaker may have this lock moved aside right now and put it back after this
-  // looks: the breaker reads the mark after putting it back, and removes a lock whose owner already finished.
-  function release(nonce) {
-    const done = `${lockPath}.done-${nonce}`;
-    try {
-      fs.writeFileSync(done, '');
-    } catch {
-      // Without the mark a stranded lock still expires at LOCK_MAX_MS.
-    }
-    if (lockInfo()?.nonce === nonce) {
-      fs.rmSync(lockPath, { force: true });
-      fs.rmSync(done, { force: true });
-    }
-  }
-
-  function lockInfo() {
-    try {
-      return JSON.parse(fs.readFileSync(lockPath, 'utf8'));
-    } catch {
-      return null;
-    }
-  }
-
-  function cleanStaleDoneMarkers() {
-    const prefix = `${path.basename(lockPath)}.done-`;
-    const now = Date.now();
-    try {
-      for (const name of fs.readdirSync(live)) {
-        if (!name.startsWith(prefix)) continue;
-        const p = path.join(live, name);
-        try {
-          const st = fs.statSync(p);
-          if (now - st.mtimeMs > LOCK_MAX_MS) fs.rmSync(p, { force: true });
-        } catch {
-          // Disappeared or inaccessible; ignore.
-        }
-      }
-    } catch {
-      // Live dir unreadable; ignore.
-    }
-  }
-
-  function tryAcquireBreakLock() {
-    const bp = `${lockPath}.break`;
-    try {
-      fs.writeFileSync(bp, String(process.pid), { flag: 'wx' });
-      return bp;
-    } catch (err) {
-      if (err.code !== 'EEXIST') return null;
-      try {
-        if (Date.now() - fs.statSync(bp).mtimeMs > 2000) fs.rmSync(bp, { force: true });
-      } catch {
-        // Gone already.
-      }
-      return null;
-    }
-  }
-
-  // Removes the lock when its holder is gone (a dead process on this machine) or it is very old, and says
-  // whether it did. It is moved aside before it is removed, so a lock taken in the meantime is put back.
-  function breakIfStale() {
-    cleanStaleDoneMarkers();
-    let st;
-    try {
-      st = fs.statSync(lockPath);
-    } catch {
-      return true;
-    }
-    const info = lockInfo();
-    const age = Date.now() - st.mtimeMs;
-    const stale = info?.pid ? age > LOCK_MAX_MS || (info.host === os.hostname() && !alive(info.pid)) : age > LOCK_BLANK_MS;
-    if (!stale) return false;
-    const breakLock = tryAcquireBreakLock();
-    if (!breakLock) return false;
-    try {
-      let st2;
-      try {
-        st2 = fs.statSync(lockPath);
-      } catch {
-        return true;
-      }
-      const info2 = lockInfo();
-      const age2 = Date.now() - st2.mtimeMs;
-      const stale2 = info2?.pid ? age2 > LOCK_MAX_MS || (info2.host === os.hostname() && !alive(info2.pid)) : age2 > LOCK_BLANK_MS;
-      if (!stale2) return false;
-      const aside = `${lockPath}.stale-${crypto.randomBytes(6).toString('hex')}`;
-      try {
-        fs.renameSync(lockPath, aside);
-      } catch {
-        return true;
-      }
-      let moved = null;
-      try {
-        moved = JSON.parse(fs.readFileSync(aside, 'utf8'));
-      } catch {
-        // A folder or a blank file: nothing to put back.
-      }
-      let restored = false;
-      if (moved?.nonce && moved.nonce !== info2?.nonce) {
-        try {
-          fs.linkSync(aside, lockPath);
-          restored = true;
-          // Its owner finished while it was aside (see release): put back, it would hold everyone off for nothing.
-          const done = `${lockPath}.done-${moved.nonce}`;
-          if (fs.existsSync(done)) {
-            if (lockInfo()?.nonce === moved.nonce) fs.rmSync(lockPath, { force: true });
-            fs.rmSync(done, { force: true });
-            restored = false;
-          }
-        } catch {
-          // Yet another writer holds it now.
-          restored = true;
-        }
-      }
-      fs.rmSync(aside, { recursive: true, force: true });
-      return !restored;
-    } finally {
-      try {
-        fs.rmSync(breakLock, { force: true });
-      } catch {
-        // Best-effort cleanup.
-      }
+      await release().catch(() => {});
     }
   }
 

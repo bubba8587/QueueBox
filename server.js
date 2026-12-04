@@ -11,6 +11,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { streamSSE } from 'hono/streaming';
+import { getRequestListener } from '@hono/node-server';
 import { recordServer, forgetServer } from './core/daemon.js';
 import { openStore, findBoardDir, parseLines } from './core/store.js';
 import { makeEvent, checkEvent, HUMAN, SYSTEM, worktreeAgentId, presence, autoApplyEvents } from './core/model.js';
@@ -81,10 +85,10 @@ function tokenMatches(candidate, expected) {
   return crypto.timingSafeEqual(a, b);
 }
 
-function hasValidToken(req, url, expected) {
-  const auth = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+function hasValidToken(c, expected) {
+  const auth = c.req.header('authorization') || '';
   const bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
-  const queryToken = url.searchParams.get('token') || '';
+  const queryToken = c.req.query('token') || '';
   return tokenMatches(bearer, expected) || tokenMatches(queryToken, expected);
 }
 
@@ -117,25 +121,22 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
     timers.push(t);
   };
 
-  const dropClient = (res) => {
-    clients.delete(res);
-    if (!res.destroyed) res.destroy();
+  const dropClient = (stream) => {
+    clients.delete(stream);
+    stream.close().catch(() => {});
   };
-  const send = (res, type, data, id) => {
-    if (res.writableEnded || res.destroyed) {
-      clients.delete(res);
+  const send = (stream, type, data, id) => {
+    if (stream.closed || stream.aborted) {
+      clients.delete(stream);
       return false;
     }
-    try {
-      res.write(`${id === undefined ? '' : `id: ${id}\n`}event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
-      return true;
-    } catch {
-      dropClient(res);
-      return false;
-    }
+    const msg = { event: type, data: JSON.stringify(data) };
+    if (id !== undefined) msg.id = String(id);
+    stream.writeSSE(msg).catch(() => dropClient(stream));
+    return true;
   };
   const broadcast = (type, data, id) => {
-    for (const res of [...clients]) send(res, type, data, id);
+    for (const stream of [...clients]) send(stream, type, data, id);
   };
 
   // Reads the log from byte `from` to its last whole line: the events, each one's end offset, and where it stopped.
@@ -470,225 +471,241 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
     versionTimer.unref?.();
   }, Number(process.env.QUEUEBOX_VERSION_MS) || 1000);
 
-  const server = http.createServer(async (req, res) => {
-    for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
+  const app = new Hono();
+  const noStore = (c, body, status = 200, extra = {}) => c.json(body, status, { 'cache-control': 'no-store', ...extra });
+
+  app.use('*', async (c, next) => {
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) c.header(k, v);
+    if (!token && !isLoopbackHostHeader(c.req.header('host'))) {
+      return c.text('This board answers only on localhost. Set QUEUEBOX_TOKEN to serve it to other machines.', 403);
+    }
+    await next();
+  });
+
+  app.onError((err, c) => {
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) c.header(k, v);
+    const status = err?.status && Number.isInteger(err.status) ? err.status : 500;
+    return noStore(c, { error: err?.message || 'Internal server error' }, status);
+  });
+
+  app.use('/api/*', async (c, next) => {
+    const isHealth = c.req.method === 'GET' && c.req.path === '/api/health';
+    if (isHealth && (!token || isLoopbackRemote(c.env?.incoming?.socket?.remoteAddress) || hasValidToken(c, token))) {
+      return next();
+    }
+    if (token && !hasValidToken(c, token)) return noStore(c, { error: 'This board needs its token.' }, 401);
+    return next();
+  });
+
+  // A custom header keeps other sites' pages from posting here: a cross-origin request carrying it needs a preflight.
+  app.use('/api/*', async (c, next) => {
+    if (c.req.method === 'POST' && c.req.header('x-queuebox') !== '1') {
+      return noStore(c, { error: 'Send the x-queuebox: 1 header.' }, 403);
+    }
+    return next();
+  });
+
+  app.use('/api/*', bodyLimit({
+    maxSize: MAX_BODY_BYTES,
+    onError: (c) => {
+      for (const [k, v] of Object.entries(SECURITY_HEADERS)) c.header(k, v);
+      return noStore(c, { error: 'Body too large.' }, 413, { connection: 'close' });
+    },
+  }));
+
+  async function parseJson(c, invalidBody) {
+    let raw;
     try {
-      let url;
-      try {
-        url = new URL(req.url, 'http://localhost');
-      } catch {
-        return json(res, 400, { error: 'Malformed URL.' });
+      raw = await c.req.text();
+    } catch {
+      return { ok: false, res: noStore(c, invalidBody, 400) };
+    }
+    try {
+      return { ok: true, value: JSON.parse(raw || '{}') };
+    } catch {
+      return { ok: false, res: noStore(c, invalidBody, 400) };
+    }
+  }
+
+  app.get('/api/health', (c) => noStore(c, { ok: true, board: board.name, boardDir: store.boardDir }));
+  app.get('/api/board', (c) => noStore(c, board));
+  app.get('/api/events', (c) => {
+    poll();
+    const after = Number(c.req.query('since') || 0);
+    return noStore(c, after ? events.filter((e) => e.ts > after) : events, 200, { 'x-queuebox-offset': String(lineEnd) });
+  });
+  app.get('/api/worktrees', (c) => noStore(c, worktrees || { base: '', at: 0, list: [] }));
+
+  app.get('/api/stream', (c) => {
+    if (clients.size >= maxSseClients) return noStore(c, { error: 'Too many event streams.' }, 503);
+    poll();
+    c.header('cache-control', 'no-cache');
+    c.header('connection', 'keep-alive');
+    const from = c.req.header('last-event-id') ?? c.req.query('from');
+    return streamSSE(c, async (stream) => {
+      send(stream, 'hello', { count: events.length });
+      // The stamp as it is on disk now, not the settled one (B27).
+      send(stream, 'version', { v: codeStamp() });
+      send(stream, 'sessions', JSON.parse(sessionsSeen));
+      if (from !== undefined && from !== null && from !== '') {
+        const missed = /^\d+$/.test(from) ? since(Number(from)) : null;
+        if (missed === null) send(stream, 'reset', { events }, lineEnd);
+        else if (missed.length) send(stream, 'events', missed, lineEnd);
       }
-      if (!token && !isLoopbackHostHeader(req.headers.host)) {
-        res.writeHead(403, { 'content-type': 'text/plain' });
-        return res.end('This board answers only on localhost. Set QUEUEBOX_TOKEN to serve it to other machines.');
+      if (worktrees) send(stream, 'worktrees', worktrees);
+      if (stream.closed || stream.aborted) return;
+      clients.add(stream);
+      await new Promise((resolve) => {
+        stream.onAbort(() => {
+          clients.delete(stream);
+          resolve();
+        });
+      });
+    });
+  });
+
+  app.post('/api/commit', async (c) => {
+    const parsed = await parseJson(c, { error: 'The body is not JSON.' });
+    if (!parsed.ok) return parsed.res;
+    const body = parsed.value;
+    if (!Array.isArray(body?.events)) return noStore(c, { error: 'Send { "events": [...] }.' }, 400);
+    const state = store.state();
+    const now = Date.now();
+    // The server stamps every event's id and time itself; `by` is kept, and checked as an id like the rest.
+    const prepared = body.events.map((raw) => {
+      const { id, ts, type, by, ...rest } = raw && typeof raw === 'object' ? raw : {};
+      const e = makeEvent(state, type, by || HUMAN, rest, now);
+      if (e.type === 'merge.ready' && e.ahead === undefined) {
+        const wt = worktrees?.list.find((w) => w.name === e.worktree);
+        if (wt) e.ahead = wt.ahead;
       }
-      if (url.pathname.startsWith('/api/')) {
-        const isHealth = req.method === 'GET' && url.pathname === '/api/health';
-        if (isHealth && (!token || isLoopbackRemote(req.socket?.remoteAddress) || hasValidToken(req, url, token))) {
-          return json(res, 200, { ok: true, board: board.name, boardDir: store.boardDir });
-        }
-        if (token && !hasValidToken(req, url, token)) return json(res, 401, { error: 'This board needs its token.' });
-        return await api(req, res, url);
-      }
-      return serveStatic(res, url.pathname);
+      return e;
+    });
+    try {
+      const { events: accepted } = await store.commitAsync(prepared, now);
+      poll();
+      return noStore(c, { accepted });
     } catch (err) {
-      if (res.headersSent) {
-        if (!res.writableEnded) res.end();
-        return undefined;
-      }
-      return json(res, 500, { error: err.message });
+      return noStore(c, { error: err.message }, err.refused ? 409 : 500);
     }
   });
 
-  async function api(req, res, url) {
-    if (req.method === 'GET' && url.pathname === '/api/board') return json(res, 200, board);
-    if (req.method === 'GET' && url.pathname === '/api/events') {
-      poll();
-      const after = Number(url.searchParams.get('since') || 0);
-      return json(res, 200, after ? events.filter((e) => e.ts > after) : events, { 'x-queuebox-offset': String(lineEnd) });
+  // Reshaping the board is the human's act (agents use `qb board`, which checks the same rules).
+  app.post('/api/board', async (c) => {
+    const parsed = await parseJson(c, { ok: false, code: 'invalid', message: 'The body is not JSON.' });
+    if (!parsed.ok) return parsed.res;
+    const op = parsed.value;
+    if (!op || typeof op !== 'object' || Array.isArray(op)) return noStore(c, { ok: false, code: 'invalid', message: 'Send { "op": "...", ... }.' }, 400);
+    const { by, ...change } = op;
+    if (by !== undefined && by !== HUMAN) return noStore(c, { ok: false, code: 'human', message: 'Only the human reshapes the board from the page; agents use `qb board`.' }, 403);
+    try {
+      await store.writeBoardAsync(change, HUMAN);
+    } catch (err) {
+      if (!err.refused) throw err;
+      return noStore(c, { ok: false, code: err.code, message: err.message }, err.code === 'invalid' || err.code === 'unknown' ? 400 : 409);
     }
-    if (req.method === 'GET' && url.pathname === '/api/worktrees') return json(res, 200, worktrees || { base: '', at: 0, list: [] });
-    if (req.method === 'GET' && url.pathname === '/api/stream') {
-      if (clients.size >= maxSseClients) return json(res, 503, { error: 'Too many event streams.' });
-      poll();
-      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
-      send(res, 'hello', { count: events.length });
-      // The stamp as it is on disk now, not the settled one: a page loaded while a change is settling already runs
-      // the new code, and the settled stamp would arrive a moment later and reload it for nothing (B27).
-      send(res, 'version', { v: codeStamp() });
-      send(res, 'sessions', JSON.parse(sessionsSeen));
-      // Resume where the page left off: the last id the browser saw, else the offset its first read ended at.
-      const from = req.headers['last-event-id'] ?? url.searchParams.get('from');
-      if (from !== undefined && from !== null && from !== '') {
-        const missed = /^\d+$/.test(from) ? since(Number(from)) : null;
-        if (missed === null) send(res, 'reset', { events }, lineEnd);
-        else if (missed.length) send(res, 'events', missed, lineEnd);
-      }
-      if (worktrees) send(res, 'worktrees', worktrees);
-      if (res.destroyed || res.writableEnded) return undefined;
-      clients.add(res);
-      res.on('error', () => dropClient(res));
-      res.on('close', () => clients.delete(res));
-      req.on('close', () => clients.delete(res));
-      return undefined;
-    }
-    if (req.method === 'POST' && url.pathname === '/api/commit') {
-      // A custom header keeps other sites' pages from posting here: a cross-origin request
-      // carrying it needs a preflight this server never answers.
-      if (req.headers['x-queuebox'] !== '1') return json(res, 403, { error: 'Send the x-queuebox: 1 header.' });
-      const parsed = await readJsonBody(req, res, { error: 'The body is not JSON.' });
-      if (!parsed.ok) return undefined;
-      const body = parsed.value;
-      if (!Array.isArray(body?.events)) return json(res, 400, { error: 'Send { "events": [...] }.' });
-      const state = store.state();
-      const now = Date.now();
-      // The server stamps every event's id and time itself; `by` is kept, and checked as an id like the rest.
-      const prepared = body.events.map((raw) => {
-        const { id, ts, type, by, ...rest } = raw && typeof raw === 'object' ? raw : {};
-        const e = makeEvent(state, type, by || HUMAN, rest, now);
-        if (e.type === 'merge.ready' && e.ahead === undefined) {
-          const wt = worktrees?.list.find((w) => w.name === e.worktree);
-          if (wt) e.ahead = wt.ahead;
-        }
-        return e;
-      });
-      try {
-        const { events: accepted } = await store.commitAsync(prepared, now);
-        poll();
-        return json(res, 200, { accepted });
-      } catch (err) {
-        return json(res, err.refused ? 409 : 500, { error: err.message });
-      }
-    }
-    // Reshaping the board is the human's act (agents use `qb board`, which checks the same rules): { op, ...args }
-    // as core/board-ops.js takes it. The new board goes out on the stream at once rather than on the file poll.
-    if (req.method === 'POST' && url.pathname === '/api/board') {
-      if (req.headers['x-queuebox'] !== '1') return json(res, 403, { error: 'Send the x-queuebox: 1 header.' });
-      const parsed = await readJsonBody(req, res, { ok: false, code: 'invalid', message: 'The body is not JSON.' });
-      if (!parsed.ok) return undefined;
-      const op = parsed.value;
-      if (!op || typeof op !== 'object' || Array.isArray(op)) return json(res, 400, { ok: false, code: 'invalid', message: 'Send { "op": "...", ... }.' });
-      const { by, ...change } = op;
-      if (by !== undefined && by !== HUMAN) return json(res, 403, { ok: false, code: 'human', message: 'Only the human reshapes the board from the page; agents use `qb board`.' });
-      try {
-        await store.writeBoardAsync(change, HUMAN);
-      } catch (err) {
-        if (!err.refused) throw err;
-        return json(res, err.code === 'invalid' || err.code === 'unknown' ? 400 : 409, { ok: false, code: err.code, message: err.message });
-      }
-      reloadBoard();
-      poll();
-      return json(res, 200, { ok: true, board });
-    }
-    // The person's Wake on an agent (B12): a background session that has ended its turn is woken with what waits for
-    // it (its messages, its next queued work), else asked to look at the board. A session in a terminal can't be.
-    if (req.method === 'POST' && url.pathname === '/api/wake') {
-      if (req.headers['x-queuebox'] !== '1') return json(res, 403, { error: 'Send the x-queuebox: 1 header.' });
-      const parsed = await readJsonBody(req, res, { ok: false, message: 'The body is not JSON.' });
-      if (!parsed.ok) return undefined;
-      const body = parsed.value;
-      if (body?.by !== undefined && body.by !== HUMAN) return json(res, 403, { ok: false, message: 'Only the person wakes agents.' });
-      const st = store.state();
-      const agent = st.agents[body?.agent];
-      if (!agent || body.agent === HUMAN) return json(res, 400, { ok: false, message: `No agent "${String(body?.agent).slice(0, 60)}".` });
-      const session = ptySessions().find((x) => x.agent === agent.id) || (await listSessions()).find((x) => sessionAgentId(x.sessionId) === agent.id);
-      if (!session) return json(res, 409, { ok: false, message: `${agent.name} has no session the board can reach. Start it with \`qb run -- claude\` (any agent CLI works), or Start an agent here.` });
-      if (session.kind !== 'background' && session.kind !== 'pty') return json(res, 409, { ok: false, message: `${agent.name} is in a plain terminal, which the board can't type into. Restart it under \`qb run -- claude\` and the board can wake it.` });
-      const p = presence(st, agent.id, Date.now());
-      if (session.kind === 'pty' ? p === 'working' : session.status !== 'idle') return json(res, 409, { ok: false, message: `${agent.name} is working already.` });
-      const [plan] = planWakes(st, [session], Date.now(), { woken: new Map(), nudged: new Set(wakeMemory.nudged) }, { cli: path.join(HERE, 'qb'), settleMs: 0, force: true });
-      if (!plan) return json(res, 409, { ok: false, message: `${agent.name} cannot be woken right now.` });
-      const done = await runWake(plan);
-      if (!done) return json(res, 409, { ok: false, message: `Someone took ${agent.name}'s queued work first; nothing to wake it for.` });
-      return json(res, done.ok ? 200 : 502, { ok: done.ok, message: done.text });
-    }
-    // The person's click to start an agent (B1): a Claude Code session in a checkout the server listed, with a fixed
-    // prompt to take the next queued work. Nothing from the body reaches the command but the worktree's name, which
-    // must be one of this repository's. Each start is logged on the board.
-    if (req.method === 'POST' && url.pathname === '/api/launch') {
-      if (req.headers['x-queuebox'] !== '1') return json(res, 403, { error: 'Send the x-queuebox: 1 header.' });
-      const parsed = await readJsonBody(req, res, { ok: false, message: 'The body is not JSON.' });
-      if (!parsed.ok) return undefined;
-      const body = parsed.value;
-      if (body?.by !== undefined && body.by !== HUMAN) return json(res, 403, { ok: false, message: 'Only the person starts agents.' });
-      if (body?.op !== 'start') return json(res, 400, { ok: false, message: 'Launches are { op: "start", worktree }.' });
-      const snap = worktrees || (await worktreeSnapshot(store.root, { base: board.base }));
-      const wt = snap.list.find((w) => w.name === body.worktree) || (body.worktree ? null : snap.list.find((w) => w.main));
-      if (!wt) return json(res, 400, { ok: false, message: `No worktree "${String(body.worktree).slice(0, 60)}" in this repository.` });
-      const name = `${board.name}-${wt.name}`.replace(/[^\w.-]+/g, '-').slice(0, 60);
-      let started;
-      try {
-        started = await startSession({ cwd: wt.path, name, cli: path.join(HERE, 'qb') });
-      } catch (err) {
-        return json(res, 502, { ok: false, message: err.message });
-      }
-      const text = `Started an agent in ${wt.name} to take the next queued work${started.id ? ` (\`claude attach ${started.id}\` opens it)` : ''}.`;
-      await store.commitAsync([makeEvent(store.state(), 'note', HUMAN, { text, launch: { how: 'start', worktree: wt.name, id: started.id, name } })]);
-      poll();
-      return json(res, 200, { ok: true, id: started.id, name, worktree: wt.name, message: text });
-    }
-    return json(res, 404, { error: 'No such route.' });
-  }
+    reloadBoard();
+    poll();
+    return noStore(c, { ok: true, board });
+  });
 
-  function serveStatic(res, pathname) {
-    if (pathname === '/' || pathname === '/index.html') {
-      const html = fs.readFileSync(path.join(HERE, 'ui', 'index.html'), 'utf8');
-      res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store' });
-      return res.end(pageHtml(html));
+  // The person's Wake on an agent (B12).
+  app.post('/api/wake', async (c) => {
+    const parsed = await parseJson(c, { ok: false, message: 'The body is not JSON.' });
+    if (!parsed.ok) return parsed.res;
+    const body = parsed.value;
+    if (body?.by !== undefined && body.by !== HUMAN) return noStore(c, { ok: false, message: 'Only the person wakes agents.' }, 403);
+    const st = store.state();
+    const agent = st.agents[body?.agent];
+    if (!agent || body.agent === HUMAN) return noStore(c, { ok: false, message: `No agent "${String(body?.agent).slice(0, 60)}".` }, 400);
+    const session = ptySessions().find((x) => x.agent === agent.id) || (await listSessions()).find((x) => sessionAgentId(x.sessionId) === agent.id);
+    if (!session) return noStore(c, { ok: false, message: `${agent.name} has no session the board can reach. Start it with \`qb run -- claude\` (any agent CLI works), or Start an agent here.` }, 409);
+    if (session.kind !== 'background' && session.kind !== 'pty') return noStore(c, { ok: false, message: `${agent.name} is in a plain terminal, which the board can't type into. Restart it under \`qb run -- claude\` and the board can wake it.` }, 409);
+    const p = presence(st, agent.id, Date.now());
+    if (session.kind === 'pty' ? p === 'working' : session.status !== 'idle') return noStore(c, { ok: false, message: `${agent.name} is working already.` }, 409);
+    const [plan] = planWakes(st, [session], Date.now(), { woken: new Map(), nudged: new Set(wakeMemory.nudged) }, { cli: path.join(HERE, 'qb'), settleMs: 0, force: true });
+    if (!plan) return noStore(c, { ok: false, message: `${agent.name} cannot be woken right now.` }, 409);
+    const done = await runWake(plan);
+    if (!done) return noStore(c, { ok: false, message: `Someone took ${agent.name}'s queued work first; nothing to wake it for.` }, 409);
+    return noStore(c, { ok: done.ok, message: done.text }, done.ok ? 200 : 502);
+  });
+
+  // The person's click to start an agent (B1).
+  app.post('/api/launch', async (c) => {
+    const parsed = await parseJson(c, { ok: false, message: 'The body is not JSON.' });
+    if (!parsed.ok) return parsed.res;
+    const body = parsed.value;
+    if (body?.by !== undefined && body.by !== HUMAN) return noStore(c, { ok: false, message: 'Only the person starts agents.' }, 403);
+    if (body?.op !== 'start') return noStore(c, { ok: false, message: 'Launches are { op: "start", worktree }.' }, 400);
+    const snap = worktrees || (await worktreeSnapshot(store.root, { base: board.base }));
+    const wt = snap.list.find((w) => w.name === body.worktree) || (body.worktree ? null : snap.list.find((w) => w.main));
+    if (!wt) return noStore(c, { ok: false, message: `No worktree "${String(body.worktree).slice(0, 60)}" in this repository.` }, 400);
+    const name = `${board.name}-${wt.name}`.replace(/[^\w.-]+/g, '-').slice(0, 60);
+    let started;
+    try {
+      started = await startSession({ cwd: wt.path, name, cli: path.join(HERE, 'qb') });
+    } catch (err) {
+      return noStore(c, { ok: false, message: err.message }, 502);
     }
+    const text = `Started an agent in ${wt.name} to take the next queued work${started.id ? ` (\`claude attach ${started.id}\` opens it)` : ''}.`;
+    await store.commitAsync([makeEvent(store.state(), 'note', HUMAN, { text, launch: { how: 'start', worktree: wt.name, id: started.id, name } })]);
+    poll();
+    return noStore(c, { ok: true, id: started.id, name, worktree: wt.name, message: text });
+  });
+
+  app.all('/api/*', (c) => noStore(c, { error: 'No such route.' }, 404));
+
+  const serveIndex = (c) => {
+    const html = fs.readFileSync(path.join(HERE, 'ui', 'index.html'), 'utf8');
+    return c.body(pageHtml(html), 200, { 'content-type': MIME['.html'], 'cache-control': 'no-store' });
+  };
+  app.get('/', serveIndex);
+  app.get('/index.html', serveIndex);
+
+  app.get('*', (c) => {
+    const rawUrl = c.env?.incoming?.url || c.req.path;
+    const pathname = rawUrl.split('?')[0];
     let decoded;
     try {
       decoded = decodeURIComponent(pathname);
     } catch {
-      res.writeHead(400, { 'content-type': 'text/plain' });
-      return res.end('Bad request');
+      return c.text('Bad request', 400);
     }
-    if (decoded.includes('\0')) {
-      res.writeHead(400, { 'content-type': 'text/plain' });
-      return res.end('Bad request');
-    }
+    if (decoded.includes('\0')) return c.text('Bad request', 400);
     const rel = decoded.replace(/^\/+/, '');
     const segments = rel.split(/[\\/]/);
     const top = segments[0];
-    if (!STATIC_ROOTS.includes(top) || segments.includes('..') || rel.includes('\\')) {
-      res.writeHead(404, { 'content-type': 'text/plain' });
-      return res.end('Not found');
-    }
+    if (!STATIC_ROOTS.includes(top) || segments.includes('..') || rel.includes('\\')) return c.text('Not found', 404);
     const rootDir = STATIC_ROOT_DIRS.get(top) || path.resolve(HERE, top);
     const unresolvedRoot = path.resolve(HERE, top);
     const candidate = path.resolve(HERE, rel);
-    if (!candidate.startsWith(unresolvedRoot + path.sep)) {
-      res.writeHead(404, { 'content-type': 'text/plain' });
-      return res.end('Not found');
-    }
+    if (!candidate.startsWith(unresolvedRoot + path.sep)) return c.text('Not found', 404);
     let real;
     let st;
     try {
       real = fs.realpathSync(candidate);
       st = fs.statSync(real);
     } catch {
-      res.writeHead(404, { 'content-type': 'text/plain' });
-      return res.end('Not found');
+      return c.text('Not found', 404);
     }
-    if (!real.startsWith(rootDir + path.sep) || !st.isFile()) {
-      res.writeHead(404, { 'content-type': 'text/plain' });
-      return res.end('Not found');
-    }
-    const stream = fs.createReadStream(real);
-    stream.on('error', () => {
-      if (!res.headersSent) {
-        res.writeHead(500, { 'content-type': 'text/plain' });
-        res.end('Internal server error');
-      } else {
-        res.destroy();
-      }
+    if (!real.startsWith(rootDir + path.sep) || !st.isFile()) return c.text('Not found', 404);
+    return c.body(fs.readFileSync(real), 200, {
+      'content-type': MIME[path.extname(real)] || 'application/octet-stream',
+      'cache-control': 'no-store',
     });
-    res.on('close', () => stream.destroy());
-    res.writeHead(200, { 'content-type': MIME[path.extname(real)] || 'application/octet-stream', 'cache-control': 'no-store' });
-    stream.pipe(res);
-    return undefined;
-  }
+  });
+
+  const listener = getRequestListener(app.fetch);
+  const server = http.createServer((req, res) => {
+    try {
+      new URL(req.url, 'http://localhost');
+    } catch {
+      for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
+      res.writeHead(400, { 'content-type': MIME['.json'], 'cache-control': 'no-store' });
+      return res.end(JSON.stringify({ error: 'Malformed URL.' }));
+    }
+    return listener(req, res);
+  });
 
   // Worktrees, read from git every few seconds. Edits in a worktree whose agent never talks to the board
   // are recorded for it all the same (a stand-in agent named after the worktree), so any agent on any
@@ -779,12 +796,8 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
     clearTimeout(pending);
     clearTimeout(versionTimer);
     for (const c of closers) c();
-    for (const res of [...clients]) {
-      try {
-        res.end();
-      } catch {
-        // Ignore errors while closing client streams.
-      }
+    for (const stream of [...clients]) {
+      stream.close().catch(() => {});
     }
     clients.clear();
     try {
@@ -847,76 +860,6 @@ export async function gitEdits(seen, list, { mtime = mtimeOf, headDiff = changed
     if (changed.length) changes.push({ wt, files: changed });
   }
   return { next, changes };
-}
-
-function json(res, status, body, headers = {}) {
-  if (res.headersSent) {
-    if (!res.writableEnded) res.end();
-    return;
-  }
-  res.writeHead(status, { 'content-type': MIME['.json'], 'cache-control': 'no-store', ...headers });
-  res.end(JSON.stringify(body));
-}
-
-function readBody(req, limit = MAX_BODY_BYTES) {
-  return new Promise((resolve, reject) => {
-    const declared = Number(req.headers['content-length']);
-    if (Number.isFinite(declared) && declared > limit) {
-      req.pause();
-      return reject(Object.assign(new Error('Body too large.'), { status: 413 }));
-    }
-    const chunks = [];
-    let bytes = 0;
-    let settled = false;
-    const fail = (err) => {
-      if (settled) return;
-      settled = true;
-      reject(err);
-    };
-    req.on('data', (chunk) => {
-      if (settled) return;
-      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      bytes += buf.length;
-      if (bytes > limit) {
-        req.pause();
-        fail(Object.assign(new Error('Body too large.'), { status: 413 }));
-        return;
-      }
-      chunks.push(buf);
-    });
-    req.on('end', () => {
-      if (settled) return;
-      settled = true;
-      resolve(Buffer.concat(chunks, bytes).toString('utf8'));
-    });
-    req.on('error', fail);
-    req.on('aborted', () => fail(Object.assign(new Error('Request aborted.'), { status: 400 })));
-  });
-}
-
-async function readJsonBody(req, res, invalidBody) {
-  let raw;
-  try {
-    raw = await readBody(req);
-  } catch (err) {
-    if (err.status === 413) {
-      if (!res.headersSent) {
-        res.writeHead(413, { 'content-type': MIME['.json'], 'cache-control': 'no-store', connection: 'close' });
-        res.end(JSON.stringify({ error: 'Body too large.' }), () => req.destroy());
-      } else {
-        req.destroy();
-      }
-      return { ok: false };
-    }
-    json(res, err.status || 400, invalidBody);
-    return { ok: false };
-  }
-  try {
-    return { ok: true, value: JSON.parse(raw || '{}') };
-  } catch {
-    json(res, 400, invalidBody);
-    return { ok: false };
-  }
 }
 
 export function openBrowser(url) {

@@ -37,6 +37,10 @@ fi
 
 BIN="$HOME/.local/bin"
 mkdir -p "$BIN"
+if [ -f "$SRC/package.json" ]; then
+  command -v npm >/dev/null || { echo "QueueBox needs npm (bundled with Node.js) to install its dependencies."; exit 1; }
+  npm install --omit=dev --no-audit --no-fund --silent --prefix "$SRC"
+fi
 chmod +x "$SRC/qb"
 ln -sf "$SRC/qb" "$BIN/qb"
 echo "Installed: $BIN/qb -> $SRC/qb"

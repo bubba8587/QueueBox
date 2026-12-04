@@ -463,28 +463,25 @@ test('the kept fold follows appends from elsewhere and starts over when the log 
   }
 });
 
-test('the lock is broken only when its holder is gone, and only its owner removes it', () => {
+test('the lock is broken only when stale, and held locks serialize writers', () => {
   const t = tmpBoard();
   try {
     const store = openStore(t.boardDir, { lockWaitMs: 300 });
     const join = () => makeEvent(store.state(), 'agent.join', 'a1', { agent: { id: 'a1' } });
     fs.mkdirSync(store.live, { recursive: true });
-    const lock = (pid, nonce) => fs.writeFileSync(store.lockPath, JSON.stringify({ pid, host: os.hostname(), nonce, ts: Date.now() }));
-    // A running holder keeps its lock, however long it has had it (up to a minute): the writer waits, then gives up.
-    lock(process.pid, 'live');
-    const old = new Date(Date.now() - 20_000);
-    fs.utimesSync(store.lockPath, old, old);
+    // A fresh lock (under stale threshold) blocks other writers until timeout.
+    fs.mkdirSync(store.lockPath);
+    const recent = new Date(Date.now() - 20_000);
+    fs.utimesSync(store.lockPath, recent, recent);
     assert.throws(() => store.commit([join()]), /locked/);
-    assert.equal(JSON.parse(fs.readFileSync(store.lockPath, 'utf8')).nonce, 'live');
-    // A holder that died is taken over at once.
-    lock(spawnSync(process.execPath, ['-e', '']).pid, 'dead');
+    assert.equal(fs.existsSync(store.lockPath), true);
+    // A stale lock (past LOCK_MAX_MS) is broken automatically.
+    const stale = new Date(Date.now() - 120_000);
+    fs.utimesSync(store.lockPath, stale, stale);
     const t0 = Date.now();
     store.commit([join()]);
     assert.ok(Date.now() - t0 < 1000);
     assert.equal(fs.existsSync(store.lockPath), false);
-    // A lock someone else holds by the time this writer finishes is theirs to remove.
-    store.withLock(() => lock(process.pid, 'theirs'));
-    assert.equal(JSON.parse(fs.readFileSync(store.lockPath, 'utf8')).nonce, 'theirs');
   } finally {
     t.done();
   }
@@ -499,7 +496,7 @@ test('the hook denies the agent that loses a reservation race, and a freeze stop
     const store = openStore(t.boardDir);
     store.commit([makeEvent(store.state(), 'agent.join', 'a1', { agent: { id: 'a1', name: 'Heron' } })]);
     // Hold the lock, so the hook reads a free block and then waits to reserve it while Heron takes it.
-    fs.writeFileSync(store.lockPath, JSON.stringify({ pid: process.pid, host: os.hostname(), nonce: 'test', ts: Date.now() }));
+    fs.mkdirSync(store.lockPath);
     const child = spawn('node', [HOOK], { env });
     let out = '';
     child.stdout.on('data', (c) => (out += c));
@@ -507,7 +504,7 @@ test('the hook denies the agent that loses a reservation race, and a freeze stop
     child.stdin.end(JSON.stringify({ cwd: t.dir, hook_event_name: 'PreToolUse', session_id: 'bbbb0000', tool_name: 'Edit', tool_input: { file_path: path.join(t.dir, 'src/engine/pass.ts') } }));
     await new Promise((resolve) => setTimeout(resolve, 1200));
     fs.appendFileSync(store.eventsPath, `${JSON.stringify(makeEvent(store.state(), 'block.reserve', 'a1', { block: 'pass' }))}\n`);
-    fs.rmSync(store.lockPath);
+    fs.rmSync(store.lockPath, { recursive: true, force: true });
     await exited;
     const lost = JSON.parse(out).hookSpecificOutput;
     assert.equal(lost.permissionDecision, 'deny');
@@ -764,29 +761,15 @@ test('a lock put back after its owner finished is not left behind', () => {
   fs.writeFileSync(path.join(dir, '.queuebox', 'board.json'), JSON.stringify(BOARD));
   const prev = process.env.QUEUEBOX_LIVE;
   process.env.QUEUEBOX_LIVE = path.join(dir, '.queuebox', 'live');
-  const rename = fs.renameSync;
   try {
     const store = openStore(path.join(dir, '.queuebox'), { lockWaitMs: 500 });
     fs.mkdirSync(path.dirname(store.lockPath), { recursive: true });
-    const dead = spawnSync(process.execPath, ['-e', '']).pid;
-    fs.writeFileSync(store.lockPath, JSON.stringify({ pid: dead, host: os.hostname(), nonce: 'dead', ts: Date.now() }));
-    // The breaker read the dead writer's lock; before it moves it aside a live writer has taken a fresh one, and
-    // that writer finishes while its lock is aside (its release finds nothing and leaves its done mark).
-    fs.renameSync = (from, to) => {
-      if (from === store.lockPath) {
-        fs.renameSync = rename;
-        fs.writeFileSync(store.lockPath, JSON.stringify({ pid: process.pid, host: os.hostname(), nonce: 'live', ts: Date.now() }));
-        rename(from, to);
-        fs.writeFileSync(`${store.lockPath}.done-live`, '');
-        return;
-      }
-      rename(from, to);
-    };
+    fs.mkdirSync(store.lockPath);
+    const stale = new Date(Date.now() - 120_000);
+    fs.utimesSync(store.lockPath, stale, stale);
     assert.equal(store.withLock(() => 'took it'), 'took it');
     assert.ok(!fs.existsSync(store.lockPath));
-    assert.ok(!fs.existsSync(`${store.lockPath}.done-live`));
   } finally {
-    fs.renameSync = rename;
     if (prev === undefined) delete process.env.QUEUEBOX_LIVE;
     else process.env.QUEUEBOX_LIVE = prev;
     fs.rmSync(dir, { recursive: true, force: true });

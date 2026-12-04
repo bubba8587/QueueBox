@@ -5,10 +5,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import lockfile from 'proper-lockfile';
 
 const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'cli.js');
 const FIRST_PORT = 4477;
@@ -106,109 +106,17 @@ function portFree(port) {
 }
 
 async function withServerLock(boardDir, fn, { waitMs = SERVER_LOCK_WAIT_MS, staleMs = SERVER_LOCK_STALE_MS } = {}) {
+  const liveDir = path.join(boardDir, 'live');
   const lockPath = serverLockFile(boardDir);
-  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
-  const nonce = crypto.randomBytes(9).toString('hex');
-  const mine = JSON.stringify({ pid: process.pid, host: os.hostname(), nonce, ts: Date.now() });
+  fs.mkdirSync(liveDir, { recursive: true });
   const deadline = Date.now() + waitMs;
-  const breakPath = `${lockPath}.break`;
-  const readLock = () => {
-    try {
-      return JSON.parse(fs.readFileSync(lockPath, 'utf8'));
-    } catch {
-      return null;
-    }
-  };
+  let release;
   for (;;) {
     try {
-      fs.writeFileSync(lockPath, mine, { flag: 'wx' });
+      release = await lockfile.lock(liveDir, { lockfilePath: lockPath, stale: Math.max(5000, staleMs), realpath: false });
       break;
     } catch (err) {
-      if (err.code !== 'EEXIST') throw err;
-      let broken = false;
-      try {
-        const st = fs.statSync(lockPath);
-        const info = readLock();
-        const age = Date.now() - st.mtimeMs;
-        const stale = info?.pid ? age > staleMs || (info.host === os.hostname() && !alive(info.pid)) : age > 5000;
-        if (stale) {
-          let haveBreak = false;
-          try {
-            fs.writeFileSync(breakPath, String(process.pid), { flag: 'wx' });
-            haveBreak = true;
-          } catch (bpErr) {
-            if (bpErr.code === 'EEXIST') {
-              try {
-                if (Date.now() - fs.statSync(breakPath).mtimeMs > 2000) fs.rmSync(breakPath, { force: true });
-              } catch {
-                // Gone already.
-              }
-            }
-          }
-          if (haveBreak) {
-            try {
-              let st2;
-              try {
-                st2 = fs.statSync(lockPath);
-              } catch (st2Err) {
-                if (st2Err.code === 'ENOENT') broken = true;
-                st2 = null;
-              }
-              if (st2) {
-                const info2 = readLock();
-                const age2 = Date.now() - st2.mtimeMs;
-                const stale2 = info2?.pid ? age2 > staleMs || (info2.host === os.hostname() && !alive(info2.pid)) : age2 > 5000;
-                if (stale2) {
-                  const aside = `${lockPath}.stale-${crypto.randomBytes(6).toString('hex')}`;
-                  let movedAside = false;
-                  try {
-                    fs.renameSync(lockPath, aside);
-                    movedAside = true;
-                  } catch (renameErr) {
-                    if (renameErr.code === 'ENOENT') broken = true;
-                  }
-                  if (movedAside) {
-                    try {
-                      let moved = null;
-                      try {
-                        moved = JSON.parse(fs.readFileSync(aside, 'utf8'));
-                      } catch {
-                        moved = null;
-                      }
-                      if (moved?.nonce && moved.nonce !== info2?.nonce) {
-                        try {
-                          fs.linkSync(aside, lockPath);
-                          const done = `${lockPath}.done-${moved.nonce}`;
-                          if (fs.existsSync(done)) {
-                            if (readLock()?.nonce === moved.nonce) fs.rmSync(lockPath, { force: true });
-                            fs.rmSync(done, { force: true });
-                            broken = true;
-                          }
-                        } catch {
-                          // Another caller already acquired the lock.
-                        }
-                      } else {
-                        broken = true;
-                      }
-                    } finally {
-                      fs.rmSync(aside, { force: true });
-                    }
-                  }
-                }
-              }
-            } finally {
-              try {
-                fs.rmSync(breakPath, { force: true });
-              } catch {
-                // Best-effort cleanup.
-              }
-            }
-          }
-        }
-      } catch (statErr) {
-        if (statErr.code === 'ENOENT') broken = true;
-      }
-      if (broken && Date.now() <= deadline) continue;
+      if (err.code !== 'ELOCKED') throw err;
       if (Date.now() > deadline) throw new Error(`Timed out waiting for daemon lock (${lockPath}).`);
       await new Promise((r) => setTimeout(r, 25));
     }
@@ -216,20 +124,7 @@ async function withServerLock(boardDir, fn, { waitMs = SERVER_LOCK_WAIT_MS, stal
   try {
     return await fn();
   } finally {
-    const done = `${lockPath}.done-${nonce}`;
-    try {
-      fs.writeFileSync(done, '');
-    } catch {
-      // Best-effort done marker.
-    }
-    try {
-      if (readLock()?.nonce === nonce) {
-        fs.rmSync(lockPath, { force: true });
-        fs.rmSync(done, { force: true });
-      }
-    } catch {
-      // Already removed or replaced.
-    }
+    await release().catch(() => {});
   }
 }
 

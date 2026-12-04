@@ -178,24 +178,18 @@ test('store: commit and commitAsync never reuse deleted item IDs', async () => {
   }
 });
 
-test('store: breakIfStale cleans up stale .lock.done-* markers while keeping recent ones', () => {
+test('store: proper-lockfile breaks stale directory lock and cleans up cleanly', () => {
   const { dir, boardDir } = makeTempBoard();
   try {
     const store = openStore(boardDir, { cwd: dir });
     fs.mkdirSync(store.live, { recursive: true });
-    // Create a stale lock owned by a non-existent PID so breakIfStale runs.
-    fs.writeFileSync(store.lockPath, JSON.stringify({ pid: 99999999, host: os.hostname(), nonce: 'dead', ts: Date.now() - 120_000 }));
-    const oldDone = `${store.lockPath}.done-oldmarker`;
-    const newDone = `${store.lockPath}.done-newmarker`;
-    fs.writeFileSync(oldDone, '');
-    fs.writeFileSync(newDone, '');
+    fs.mkdirSync(store.lockPath);
     const past = new Date(Date.now() - 120_000);
-    fs.utimesSync(oldDone, past, past);
+    fs.utimesSync(store.lockPath, past, past);
 
     const ran = store.withLock(() => 'acquired');
     assert.equal(ran, 'acquired');
-    assert.equal(fs.existsSync(oldDone), false, 'stale .lock.done-* should be unlinked');
-    assert.equal(fs.existsSync(newDone), true, 'recent .lock.done-* should be kept');
+    assert.equal(fs.existsSync(store.lockPath), false, 'lock directory should be removed after release');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -422,29 +416,21 @@ test('daemon: withServerLock breaks stale locks cleanly and does not delete a li
   try {
     fs.mkdirSync(liveDir, { recursive: true });
 
-    // 1. Stale lock (dead PID) is broken cleanly with no leftover .stale-* files.
-    fs.writeFileSync(
-      lockPath,
-      JSON.stringify({ pid: 99999999, host: os.hostname(), nonce: 'stale-dead-pid', ts: Date.now() - 120_000 }),
-    );
+    // 1. Stale lock directory is broken cleanly.
+    fs.mkdirSync(lockPath);
+    const past = new Date(Date.now() - 120_000);
+    fs.utimesSync(lockPath, past, past);
     const started = await ensureServer(boardDir);
     assert.equal(started.started, true);
-    const staleLeftovers = fs.readdirSync(liveDir).filter((f) => f.includes('.stale-'));
-    assert.deepEqual(staleLeftovers, [], 'stale-lock rename-aside must clean up .stale-* files');
     assert.equal(await stopServer(boardDir), true);
 
-    // 2. Live lock (our own running PID, fresh timestamp) is NOT deleted while held.
-    const liveNonce = 'live-holder-nonce';
-    fs.writeFileSync(
-      lockPath,
-      JSON.stringify({ pid: process.pid, host: os.hostname(), nonce: liveNonce, ts: Date.now() }),
-    );
+    // 2. Fresh lock directory is NOT deleted while held.
+    fs.mkdirSync(lockPath);
     let heldStillIntact = false;
     const waiter = ensureServer(boardDir);
     await new Promise((r) => setTimeout(r, 120));
-    const current = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
-    heldStillIntact = current.nonce === liveNonce;
-    fs.rmSync(lockPath, { force: true });
+    heldStillIntact = fs.existsSync(lockPath);
+    fs.rmSync(lockPath, { recursive: true, force: true });
 
     const afterRelease = await waiter;
     assert.equal(heldStillIntact, true, 'live .server.lock must not be deleted by a waiting ensureServer()');
