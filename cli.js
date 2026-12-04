@@ -873,16 +873,15 @@ const commands = {
   // server can serve. Opened that way the page replays the log, read-only. (It replaces the simulated demo, T41.)
   async snapshot(ctx) {
     const dir = path.resolve(typeof ctx.flags.out === 'string' ? ctx.flags.out : 'queuebox-snapshot');
-    const here = path.dirname(fileURLToPath(import.meta.url));
     const board = ctx.store.board({ items: true, files: true, samples: 14 });
     const events = ctx.flags.empty ? [] : ctx.events;
     fs.mkdirSync(dir, { recursive: true });
-    fs.cpSync(path.join(here, 'ui'), path.join(dir, 'ui'), { recursive: true });
-    for (const f of ['model.js', 'glob.js', 'merges.js']) {
-      fs.mkdirSync(path.join(dir, 'core'), { recursive: true });
-      fs.copyFileSync(path.join(here, 'core', f), path.join(dir, 'core', f));
+    fs.cpSync(path.join(HERE, 'ui'), path.join(dir, 'ui'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'core'), { recursive: true });
+    for (const f of ['model.js', 'schema.js', 'state.js', 'queries.js', 'planning.js', 'validate.js', 'glob.js', 'merges.js']) {
+      fs.copyFileSync(path.join(HERE, 'core', f), path.join(dir, 'core', f));
     }
-    const page = fs.readFileSync(path.join(here, 'ui', 'index.html'), 'utf8').replace(/<title>[^<]*<\/title>/, `<title>${board.name.replace(/[<&]/g, '')} QueueBox</title>`);
+    const page = fs.readFileSync(path.join(HERE, 'ui', 'index.html'), 'utf8').replace(/<title>[^<]*<\/title>/, `<title>${board.name.replace(/[<&]/g, '')} QueueBox</title>`);
     fs.writeFileSync(path.join(dir, 'index.html'), page);
     fs.writeFileSync(path.join(dir, 'board.json'), JSON.stringify(board));
     fs.writeFileSync(path.join(dir, 'events.json'), JSON.stringify(events));
