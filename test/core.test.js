@@ -487,6 +487,28 @@ test('the lock is broken only when stale, and held locks serialize writers', () 
   }
 });
 
+test('a lock whose holder died on this machine is broken at once; a live holder keeps it', () => {
+  const t = tmpBoard();
+  try {
+    const store = openStore(t.boardDir, { lockWaitMs: 300 });
+    const join = () => makeEvent(store.state(), 'agent.join', 'a1', { agent: { id: 'a1' } });
+    fs.mkdirSync(store.lockPath, { recursive: true });
+    const owner = path.join(store.lockPath, 'owner');
+    // A live holder (this test's own parent process) is waited on, fresh mtime and all.
+    fs.writeFileSync(owner, JSON.stringify({ pid: process.ppid, host: os.hostname() }));
+    assert.throws(() => store.commit([join()]), /locked/);
+    // A dead one is not.
+    const dead = spawnSync('node', ['-e', 'process.exit(0)']).pid;
+    fs.writeFileSync(owner, JSON.stringify({ pid: dead, host: os.hostname() }));
+    const t0 = Date.now();
+    store.commit([join()]);
+    assert.ok(Date.now() - t0 < 250);
+    assert.equal(fs.existsSync(store.lockPath), false);
+  } finally {
+    t.done();
+  }
+});
+
 test('the hook denies the agent that loses a reservation race, and a freeze stops the holder too', async () => {
   const t = tmpBoard();
   const env = hookEnv(t.dir);

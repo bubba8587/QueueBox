@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import lockfile from 'proper-lockfile';
+import { lock, lockSync } from './lock.js';
 import { createState, apply, reduce, checkEvent, makeEvent, HUMAN } from './model.js';
 import { planBoardOp } from './board-ops.js';
 import { gitFiles } from './files.js';
@@ -81,9 +81,8 @@ function liveDirFor(boardDir) {
   return path.join(main ? main.board : boardDir, 'live');
 }
 
-const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-
-// A lock whose holder is still running is never broken unless it is this old (a stopped or hung process).
+// A lock whose holder is still running is never broken unless it is this old (a stopped or hung process); one
+// whose holder died on this machine is broken at once (core/lock.js).
 const LOCK_MAX_MS = 60_000;
 // The tail of the log a fold remembers, to tell an appended log from one rewritten under it.
 const MARK = 64;
@@ -116,22 +115,11 @@ export function openStore(boardDir = findBoardDir(), { cwd = process.cwd(), lock
     return parseLines(buf, 0, buf.lastIndexOf(10) + 1);
   }
 
-  const lockOpts = () => ({ lockfilePath: lockPath, stale: LOCK_MAX_MS, realpath: false });
+  const lockOpts = () => ({ stale: LOCK_MAX_MS, waitMs: lockWaitMs });
 
   function withLock(fn) {
     fs.mkdirSync(live, { recursive: true });
-    const deadline = Date.now() + lockWaitMs;
-    let release;
-    for (;;) {
-      try {
-        release = lockfile.lockSync(live, lockOpts());
-        break;
-      } catch (err) {
-        if (err.code !== 'ELOCKED') throw err;
-        if (Date.now() > deadline) throw new Error(`The board is locked (${lockPath}) by a process that is still running. If no qb command or hook is, delete that file.`);
-        pause(10);
-      }
-    }
+    const release = lockSync(live, lockPath, lockOpts());
     try {
       return fn();
     } finally {
@@ -146,18 +134,7 @@ export function openStore(boardDir = findBoardDir(), { cwd = process.cwd(), lock
   // Non-blocking lock for the HTTP server: backs off with setTimeout instead of Atomics.wait so the event loop stays free.
   async function withLockAsync(fn) {
     fs.mkdirSync(live, { recursive: true });
-    const deadline = Date.now() + lockWaitMs;
-    let release;
-    for (;;) {
-      try {
-        release = await lockfile.lock(live, lockOpts());
-        break;
-      } catch (err) {
-        if (err.code !== 'ELOCKED') throw err;
-        if (Date.now() > deadline) throw new Error(`The board is locked (${lockPath}) by a process that is still running. If no qb command or hook is, delete that file.`);
-        await new Promise((r) => setTimeout(r, 10));
-      }
-    }
+    const release = await lock(live, lockPath, lockOpts());
     try {
       return await fn();
     } finally {

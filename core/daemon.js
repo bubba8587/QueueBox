@@ -8,7 +8,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import lockfile from 'proper-lockfile';
+import { lock } from './lock.js';
 
 const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'cli.js');
 const FIRST_PORT = 4477;
@@ -109,18 +109,7 @@ async function withServerLock(boardDir, fn, { waitMs = SERVER_LOCK_WAIT_MS, stal
   const liveDir = path.join(boardDir, 'live');
   const lockPath = serverLockFile(boardDir);
   fs.mkdirSync(liveDir, { recursive: true });
-  const deadline = Date.now() + waitMs;
-  let release;
-  for (;;) {
-    try {
-      release = await lockfile.lock(liveDir, { lockfilePath: lockPath, stale: Math.max(5000, staleMs), realpath: false });
-      break;
-    } catch (err) {
-      if (err.code !== 'ELOCKED') throw err;
-      if (Date.now() > deadline) throw new Error(`Timed out waiting for daemon lock (${lockPath}).`);
-      await new Promise((r) => setTimeout(r, 25));
-    }
-  }
+  const release = await lock(liveDir, lockPath, { stale: Math.max(5000, staleMs), waitMs, retryMs: 25, message: `Timed out waiting for daemon lock (${lockPath}).` });
   try {
     return await fn();
   } finally {
