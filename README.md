@@ -1,6 +1,6 @@
 # QueueBox
 
-A live map of which coding agent is working where in your repository. An agent reserves a block of the code before it edits there, so two agents never edit the same part at once, and one page shows who holds what, what waits on you, and what's queued next. Zero dependencies. Alpha.
+A live map of which coding agent is working where in your repository. An agent reserves a block of the code before it edits there, so two agents never edit the same part at once, and one page shows who holds what, what waits on you, and what's queued next. A few small runtime dependencies, nothing added to your project. Alpha.
 
 ## Install
 

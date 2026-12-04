@@ -30,7 +30,7 @@ Each surface, what it shows, and how it opens and closes.
 - **Tray:** the blocks an agent has reserved, inside its window.
 - **Task line:** the line in an agent window saying what the agent is working on.
 - **Tether:** the line from a socket to its reserver's window, drawn while the person points at that agent.
-- **Drawer:** the block column (`ui/inspector.js`), left of the map, taking no space while nothing is open in it; on a phone, a sheet over the page. Pressing a tile or its socket, or Details in a tile's menu, shows that block in it; the Items button shows every open item on the board. Escape or its close button folds it away.
+- **Drawer:** the block column (`src/ui/components/Inspector.jsx`), left of the map, taking no space while nothing is open in it; on a phone, a sheet over the page. Pressing a tile or its socket, or Details in a tile's menu, shows that block in it; the Items button shows every open item on the board. Escape or its close button folds it away.
 - **Popover:** a small panel anchored to a button in the side column, such as an answer box. Its button toggles it; Escape, Cancel or a press anywhere else closes it, keeping what was typed.
 - **Menu:** the right-click menu on a tile or a district label. Escape, a pick or a press outside closes it.
 - **Timeline:** the lane-per-agent history under the map, for replaying the board. Its fold button folds it away.
