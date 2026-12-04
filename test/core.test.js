@@ -1884,9 +1884,10 @@ test('queuing, unqueuing and freezing from an agent session neither seat it nor 
   }
 });
 
-test("qb run: the board types into an agent's own terminal, and an idle one is planned for a wake", async () => {
+test("qb run: the board types into an agent's own terminal, and an idle one is planned for a wake", async (t) => {
   const { typeInto, planWakes } = await import('../core/launch.js');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qb-pty-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const sock = path.join(dir, 'ptys', 'a1.sock');
   const out = path.join(dir, 'out.txt');
   // A stand-in agent: reads one line from its terminal and writes it down.
