@@ -136,7 +136,7 @@ async function main() {
         if (snap) saveSnapshot(path.dirname(store.eventsPath), input.tool_use_id, snap);
       }
       if (!EDIT_TOOLS.has(input.tool_name)) return undefined;
-      const file = relFile(store.root, input.tool_input?.file_path || input.tool_input?.notebook_path);
+      const file = relFile(store.root, input.tool_input?.file_path || input.tool_input?.notebook_path, cwd);
       if (!file) return undefined;
       const id = blockForPath(state.index, file);
       if (!id) return undefined;
@@ -179,7 +179,7 @@ async function main() {
     case 'PostToolUse': {
       const events = [];
       if (EDIT_TOOLS.has(input.tool_name)) {
-        const file = relFile(store.root, input.tool_input?.file_path || input.tool_input?.notebook_path);
+        const file = relFile(store.root, input.tool_input?.file_path || input.tool_input?.notebook_path, cwd);
         if (file) {
           events.push(ev('touch', { files: [file], op: 'edit', ...lineCounts(input.tool_name, input.tool_input, input.tool_response) }));
           events.push(ev('agent.status', { auto: true, status: 'working', activity: 'editing', doing: `Editing ${file}` }));
@@ -254,19 +254,20 @@ async function main() {
 
 function briefing(state, me, now, cli) {
   const a = state.agents[me];
+  const myName = a?.name || me;
   const others = Object.values(state.agents).filter((x) => x.id !== me && x.id !== HUMAN && !x.leftAt && !isStale(state, x.id, now));
   const lines = [
-    `QueueBox: you are ${a.name} (${me}) on the ${state.board.name} board, where the human watches which agent works in which block of the repository.`,
+    `QueueBox: you are ${myName} (${me}) on the ${state.board.name} board, where the human watches which agent works in which block of the repository.`,
     `Editing a file in a free block reserves that block for you; editing inside a block another agent or the human has reserved is refused. Release blocks when the work lands: \`${cli} release --landed\`. Say what you're doing with \`${cli} doing "…"\`, file bugs with \`${cli} bug "…"\`, ask the human with \`${cli} ask "…"\`. \`${cli} help\` lists the rest.`,
   ];
   if (others.length) lines.push(`Working now: ${others.map((x) => `${x.name} has ${x.held.length ? `reserved ${x.held.join(', ')}` : 'nothing reserved'}${x.task ? ` (${x.task})` : ''}`).join('; ')}.`);
   const human = state.agents[HUMAN];
-  if (human.held.length) lines.push(`The human has reserved ${human.held.join(', ')}: stay out.`);
+  if (human?.held.length) lines.push(`The human has reserved ${human.held.join(', ')}: stay out.`);
   const frozen = Object.values(state.blocks).filter((b) => b.frozen);
   if (frozen.length) lines.push(`Frozen: ${frozen.map((b) => b.id).join(', ')}.`);
   const q = queueEntries(state);
   if (q.length) lines.push(`The human's queue: ${q.slice(0, 8).map((e) => (e.kind === 'item' ? `${e.item}${e.block ? ` in ${e.block}` : ', no block yet'}` : `${e.block}${e.note ? ` ("${e.note}")` : ''}`)).join(', ')}${q.length > 8 ? ` and ${q.length - 8} more` : ''}. \`${cli} next\` takes the first you can.`);
-  if (a.held.length) lines.push(`You still have ${a.held.join(', ')} reserved from earlier.`);
+  if (a?.held.length) lines.push(`You still have ${a.held.join(', ')} reserved from earlier.`);
   return lines.join('\n');
 }
 
@@ -378,9 +379,9 @@ export function takeNotes(store, me) {
   return notes.join('\n');
 }
 
-function relFile(root, file) {
+function relFile(root, file, cwd) {
   if (!file) return null;
-  const abs = path.resolve(file);
+  const abs = cwd ? path.resolve(cwd, file) : path.resolve(file);
   if (!abs.startsWith(root + path.sep)) return null;
   return normalizePath(path.relative(root, abs));
 }
@@ -395,14 +396,38 @@ function decide(mode, reason) {
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: mode === 'ask' ? 'ask' : 'deny', permissionDecisionReason: `QueueBox: ${reason}` } };
 }
 
+const MAX_STDIN_BYTES = 4 * 1024 * 1024;
+const STDIN_TIMEOUT_MS = 5000;
+
 function readStdin() {
   return new Promise((resolve) => {
     if (process.stdin.isTTY) return resolve('');
     let data = '';
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      process.stdin.removeListener('data', onData);
+      process.stdin.removeListener('end', onEnd);
+      process.stdin.removeListener('error', onErr);
+      resolve(val);
+    };
+    const timer = setTimeout(() => finish(data), STDIN_TIMEOUT_MS);
+    timer.unref();
+    const onData = (c) => {
+      if (Buffer.byteLength(data) + Buffer.byteLength(c) > MAX_STDIN_BYTES) {
+        process.stdin.destroy();
+        return finish('');
+      }
+      data += c;
+    };
+    const onEnd = () => finish(data);
+    const onErr = () => finish(data);
     process.stdin.setEncoding('utf8');
-    process.stdin.on('data', (c) => (data += c));
-    process.stdin.on('end', () => resolve(data));
-    process.stdin.on('error', () => resolve(data));
+    process.stdin.on('data', onData);
+    process.stdin.on('end', onEnd);
+    process.stdin.on('error', onErr);
   });
 }
 

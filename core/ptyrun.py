@@ -69,9 +69,6 @@ def main():
                 pass
         raise SystemExit(0)
 
-    signal.signal(signal.SIGTERM, handle_term)
-    signal.signal(signal.SIGHUP, handle_term)
-
     stdin = sys.stdin.fileno()
     stdout = sys.stdout.fileno()
     interactive = os.isatty(stdin)
@@ -83,6 +80,8 @@ def main():
     saved = None
     sel = None
     clients = set()
+    master_out = bytearray()
+    master_events = selectors.EVENT_READ
 
     def drop_client(c):
         clients.discard(c)
@@ -96,12 +95,27 @@ def main():
         except OSError:
             pass
 
+    def update_master_interest():
+        nonlocal master_events
+        if sel is None or master < 0:
+            return
+        want = selectors.EVENT_READ | (selectors.EVENT_WRITE if master_out else 0)
+        if want != master_events:
+            master_events = want
+            try:
+                sel.modify(master, want, 'master')
+            except Exception:
+                pass
+
     code = 0
     try:
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         old_umask = os.umask(0o177)
         try:
             server.bind(sock_path)
+        except OSError as e:
+            sys.stderr.write(f'qb run: cannot bind {sock_path}: {e.strerror or e}\n')
+            return 1
         finally:
             os.umask(old_umask)
         try:
@@ -113,8 +127,6 @@ def main():
 
         pid, master = pty.fork()
         if pid == 0:
-            signal.signal(signal.SIGTERM, signal.SIG_DFL)
-            signal.signal(signal.SIGHUP, signal.SIG_DFL)
             os.environ['QUEUEBOX_PTY'] = sock_path
             try:
                 os.execvp(argv[0], argv)
@@ -122,6 +134,13 @@ def main():
                 sys.stderr.write(f'qb run: {argv[0]}: {e.strerror}\n')
                 os._exit(127)
         child_pid = pid
+        # Install termination handlers only in the parent after fork so the child can never unlink sock_path.
+        signal.signal(signal.SIGTERM, handle_term)
+        signal.signal(signal.SIGHUP, handle_term)
+        try:
+            os.set_blocking(master, False)
+        except OSError:
+            pass
         try:
             fcntl.ioctl(master, termios.TIOCSWINSZ, size)
         except OSError:
@@ -147,34 +166,58 @@ def main():
         sel = selectors.DefaultSelector()
         sel.register(master, selectors.EVENT_READ, 'master')
         sel.register(server, selectors.EVENT_READ, 'server')
-        if interactive:
+        stdin_open = interactive
+        if stdin_open:
             sel.register(stdin, selectors.EVENT_READ, 'stdin')
+        stdout_ok = True
         while True:
             try:
                 events = sel.select()
             except InterruptedError:
                 continue
             done = False
-            for key, _ in events:
+            for key, mask in events:
                 tag = key.data
                 if tag == 'master':
-                    try:
-                        data = os.read(master, 65536)
-                    except OSError as e:
-                        if e.errno != errno.EIO:
-                            raise
-                        data = b''
-                    if not data:
-                        done = True
-                        break
-                    write_all(stdout, data)
+                    if mask & selectors.EVENT_READ:
+                        try:
+                            data = os.read(master, 65536)
+                        except BlockingIOError:
+                            data = None
+                        except OSError as e:
+                            if e.errno != errno.EIO:
+                                raise
+                            data = b''
+                        if data == b'':
+                            done = True
+                            break
+                        if data and stdout_ok:
+                            if not write_all(stdout, data):
+                                stdout_ok = False
+                    if (mask & selectors.EVENT_WRITE) and master_out:
+                        try:
+                            n = os.write(master, master_out)
+                            if n > 0:
+                                del master_out[:n]
+                        except BlockingIOError:
+                            pass
+                        except OSError:
+                            master_out.clear()
+                        update_master_interest()
                 elif tag == 'stdin':
                     try:
                         data = os.read(stdin, 65536)
                     except OSError:
                         data = b''
                     if data:
-                        write_all(master, data)
+                        master_out.extend(data)
+                        update_master_interest()
+                    else:
+                        stdin_open = False
+                        try:
+                            sel.unregister(stdin)
+                        except Exception:
+                            pass
                 elif tag == 'server':
                     try:
                         conn, _ = server.accept()
@@ -199,14 +242,14 @@ def main():
                         drop_client(c)
                         continue
                     if data:
-                        write_all(master, data)
+                        master_out.extend(data)
+                        update_master_interest()
                     else:
                         drop_client(c)
             if done:
                 break
     finally:
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        signal.signal(signal.SIGWINCH, signal.SIG_DFL)
         if saved is not None:
             try:
                 termios.tcsetattr(stdin, termios.TCSAFLUSH, saved)
@@ -235,6 +278,8 @@ def main():
             pass
         if pid > 0:
             if terminated:
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                signal.signal(signal.SIGHUP, signal.SIG_IGN)
                 reaped = False
                 for _ in range(20):
                     try:
@@ -259,6 +304,31 @@ def main():
                 try:
                     _, status = os.waitpid(pid, 0)
                     code = os.waitstatus_to_exitcode(status)
+                except SystemExit:
+                    # SIGTERM/SIGHUP arrived while waiting for child after PTY EOF: reap with timeout + SIGKILL.
+                    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+                    reaped = False
+                    for _ in range(20):
+                        try:
+                            wpid, _ = os.waitpid(pid, os.WNOHANG)
+                            if wpid == pid:
+                                reaped = True
+                                break
+                        except ChildProcessError:
+                            reaped = True
+                            break
+                        time.sleep(0.05)
+                    if not reaped:
+                        try:
+                            os.kill(pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        try:
+                            os.waitpid(pid, 0)
+                        except ChildProcessError:
+                            pass
+                    code = 0
                 except ChildProcessError:
                     code = 0
     return code

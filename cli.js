@@ -45,13 +45,13 @@ export function parse(argv) {
         flags[rest.slice(0, eq)] = rest.slice(eq + 1);
       } else {
         const k = rest;
-        if (VALUE_FLAGS.has(k) && argv[i + 1] !== undefined) flags[k] = argv[++i];
+        if (VALUE_FLAGS.has(k) && argv[i + 1] !== undefined && argv[i + 1] !== '--') flags[k] = argv[++i];
         else if (argv[i + 1] !== undefined && !argv[i + 1].startsWith('-') && !BOOLEAN.has(k)) flags[k] = argv[++i];
         else flags[k] = true;
       }
     } else if (/^-[a-z]$/.test(a)) {
       const k = { n: 'n', f: 'follow', j: 'json', h: 'help', v: 'version' }[a[1]] || a[1];
-      if (k === 'n' && argv[i + 1] !== undefined) flags.n = argv[++i];
+      if (k === 'n' && argv[i + 1] !== undefined && argv[i + 1] !== '--') flags.n = argv[++i];
       else flags[k] = true;
     } else pos.push(a);
   }
@@ -215,6 +215,15 @@ const commands = {
       await commit(ctx, [e]);
     }
     const child = spawn(python, [path.join(HERE, 'core', 'ptyrun.py'), sock, ...cmd], { stdio: 'inherit', env: { ...process.env, ...(agent ? { QUEUEBOX_AGENT: agent } : {}) } });
+    const onSig = (sig) => {
+      try {
+        child.kill(sig);
+      } catch {
+        // Child may already be gone.
+      }
+    };
+    process.on('SIGTERM', onSig);
+    process.on('SIGINT', onSig);
     let code = 1;
     let spawnErr = null;
     try {
@@ -225,6 +234,8 @@ const commands = {
     } catch (err) {
       spawnErr = err;
     } finally {
+      process.off('SIGTERM', onSig);
+      process.off('SIGINT', onSig);
       if (agent) {
         try {
           const st = ctx.store.state();
@@ -614,6 +625,14 @@ const commands = {
       n = Number(ctx.flags.n.trim());
     }
     const print = (events, state) => {
+      if (ctx.flags.json) {
+        if (ctx.flags.follow) {
+          for (const e of events) console.log(JSON.stringify(e));
+        } else {
+          console.log(JSON.stringify(events, null, 2));
+        }
+        return;
+      }
       for (const e of events) console.log(`${clock(e.ts)}  ${describeEvent(state, e)}`);
     };
     print(ctx.events.slice(-n), ctx.state);
@@ -675,7 +694,7 @@ const commands = {
       const name = ctx.pos[1];
       const hit = snap.list.find((w) => w.name === name || w.branch === name) || snap.list.find((w) => w.name.includes(name || ''));
       if (!hit) throw new Refusal(`No worktree "${name}". \`qb wt\` lists them.`);
-      return console.log(hit.path);
+      return out(ctx, hit.path, { name: hit.name, branch: hit.branch, path: hit.path });
     }
     const checks = new Map(mergeChecks(ctx.state, snap, ctx.now).map((c) => [c.entry.worktree, c]));
     const rows = snap.list.map((w) => {
@@ -870,6 +889,9 @@ const commands = {
   async hooks(ctx) {
     const { installHooks } = await import('./hooks/install.js');
     const action = ctx.pos[0] || 'print';
+    if (!['print', 'install', 'uninstall'].includes(action)) {
+      throw new Refusal(`Unknown hook action "${action}". Use print, install, or uninstall.`);
+    }
     const res = installHooks(ctx.store.root, action);
     out(ctx, res.message, res);
   },
@@ -915,7 +937,7 @@ const commands = {
       openBrowser(srv.url);
       lines.push(`  ✓ Page         opened ${srv.url} in your browser${srv.started ? '' : ' (the server was already running)'}`);
     }
-    console.log([
+    out(ctx, [
       '',
       `QueueBox is up for ${name}:  ${srv.url}`,
       '',
@@ -924,20 +946,21 @@ const commands = {
       'Start Claude Code in this repository (`claude`) and the session appears on the map.',
       'Close the terminal if you like; the board keeps running. `qb down` stops it.',
       '',
-    ].join('\n'));
+    ].join('\n'), { ok: true, name, boardDir, ...srv });
   },
 
-  async down() {
+  async down(ctx) {
     const { stopServer } = await import('./core/daemon.js');
     const boardDir = findBoardDir();
-    if (!boardDir) return console.log('No QueueBox board here.');
-    console.log((await stopServer(boardDir)) ? 'QueueBox stopped. `qb up` starts it again.' : 'QueueBox wasn\'t running.');
+    if (!boardDir) return out(ctx, 'No QueueBox board here.', { ok: false, stopped: false });
+    const stopped = await stopServer(boardDir);
+    out(ctx, stopped ? 'QueueBox stopped. `qb up` starts it again.' : 'QueueBox wasn\'t running.', { ok: true, stopped });
   },
 
   async init(ctx) {
     const { initBoard } = await import('./scripts/init.js');
     const res = initBoard(process.cwd(), { auto: ctx.flags.auto !== false, name: ctx.flags.name });
-    console.log(res.message);
+    out(ctx, res.message, res);
   },
 
   async help() {
@@ -1175,7 +1198,7 @@ async function main() {
   const { cmd, pos, flags } = parse(process.argv.slice(2));
   if (flags.help) {
     if (cmd !== 'board' && Object.hasOwn(commands, cmd)) {
-      const lines = HELP.split('\n').filter((l) => new RegExp(`\\bqb\\s+${cmd}\\b`).test(l));
+      const lines = HELP.split('\n').filter((l) => new RegExp(`\\bqb\\s+(?:[\\w-]+\\|)*${cmd}\\b`).test(l));
       if (lines.length) {
         console.log(lines.join('\n'));
         return;

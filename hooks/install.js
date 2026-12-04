@@ -39,14 +39,12 @@ export function hookConfig(scriptPath = SCRIPT) {
 // it, so matching a name alone installed a fresh copy on every run (B18).
 const SCRIPT_POSIX = SCRIPT.split(path.sep).join('/');
 const SCRIPT_QUOTED = shellQuote(SCRIPT_POSIX);
-const ours = (entry) => {
-  if (!entry || typeof entry !== 'object' || !Array.isArray(entry.hooks)) return false;
-  return entry.hooks.some((x) => {
-    if (!x || typeof x !== 'object') return false;
-    const cmd = String(x.command || '');
-    return cmd.includes(SCRIPT_POSIX) || cmd.includes(SCRIPT_QUOTED) || /(blockmap|queuebox)\/hooks\/claude-code\.js/i.test(cmd);
-  });
+const isOurHook = (x) => {
+  if (!x || typeof x !== 'object') return false;
+  const cmd = String(x.command || '');
+  return cmd.includes(SCRIPT_POSIX) || cmd.includes(SCRIPT_QUOTED) || /(blockmap|queuebox)\/hooks\/claude-code\.js/i.test(cmd);
 };
+const ours = (entry) => Boolean(entry && typeof entry === 'object' && Array.isArray(entry.hooks) && entry.hooks.some(isOurHook));
 
 export function hooksInstalled(root) {
   try {
@@ -75,7 +73,11 @@ export function installHooks(root, action = 'print') {
       throw new Error(`${rel} must contain a JSON object.`);
     }
   } catch (err) {
-    if (err.code !== 'ENOENT') {
+    if (err.code === 'ENOENT') {
+      if (action === 'uninstall') {
+        return { message: `No ${rel} found; nothing to remove.`, file };
+      }
+    } else {
       throw new Error(`Could not read ${rel}: ${err.message}. Fix the file before running \`qb hooks ${action}\`.`);
     }
   }
@@ -103,7 +105,15 @@ export function installHooks(root, action = 'print') {
   // Every event, not only the ones listed now: an event QueueBox stopped using must not keep calling it.
   for (const event of new Set([...Object.keys(existingHooks), ...Object.keys(EVENTS)])) {
     const existing = Object.hasOwn(existingHooks, event) ? existingHooks[event] : [];
-    const kept = existing.filter((e) => !ours(e));
+    const kept = [];
+    for (const entry of existing) {
+      if (!ours(entry)) {
+        kept.push(entry);
+      } else {
+        const remaining = entry.hooks.filter((h) => !isOurHook(h));
+        if (remaining.length) kept.push({ ...entry, hooks: remaining });
+      }
+    }
     if (action === 'install' && Object.hasOwn(config.hooks, event)) kept.push(...config.hooks[event]);
     if (kept.length) nextHooks[event] = kept;
   }

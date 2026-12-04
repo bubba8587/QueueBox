@@ -442,6 +442,8 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
           broadcast('problem', { message: `Couldn't apply ${sug.id}: ${err.message}. It stays a suggestion for you.` });
         }
       }
+    } catch (err) {
+      broadcast('problem', { message: `Auto-apply error: ${err.message}` });
     } finally {
       applying = false;
     }
@@ -524,6 +526,7 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
         else if (missed.length) send(res, 'events', missed, lineEnd);
       }
       if (worktrees) send(res, 'worktrees', worktrees);
+      if (res.destroyed || res.writableEnded) return undefined;
       clients.add(res);
       res.on('error', () => dropClient(res));
       res.on('close', () => clients.delete(res));
@@ -653,8 +656,9 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
       return res.end('Not found');
     }
     const rootDir = STATIC_ROOT_DIRS.get(top) || path.resolve(HERE, top);
+    const unresolvedRoot = path.resolve(HERE, top);
     const candidate = path.resolve(HERE, rel);
-    if (!candidate.startsWith(rootDir + path.sep)) {
+    if (!candidate.startsWith(unresolvedRoot + path.sep)) {
       res.writeHead(404, { 'content-type': 'text/plain' });
       return res.end('Not found');
     }

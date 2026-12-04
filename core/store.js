@@ -218,6 +218,22 @@ export function openStore(boardDir = findBoardDir(), { cwd = process.cwd(), lock
     }
   }
 
+  function tryAcquireBreakLock() {
+    const bp = `${lockPath}.break`;
+    try {
+      fs.writeFileSync(bp, String(process.pid), { flag: 'wx' });
+      return bp;
+    } catch (err) {
+      if (err.code !== 'EEXIST') return null;
+      try {
+        if (Date.now() - fs.statSync(bp).mtimeMs > 2000) fs.rmSync(bp, { force: true });
+      } catch {
+        // Gone already.
+      }
+      return null;
+    }
+  }
+
   // Removes the lock when its holder is gone (a dead process on this machine) or it is very old, and says
   // whether it did. It is moved aside before it is removed, so a lock taken in the meantime is put back.
   function breakIfStale() {
@@ -232,33 +248,57 @@ export function openStore(boardDir = findBoardDir(), { cwd = process.cwd(), lock
     const age = Date.now() - st.mtimeMs;
     const stale = info?.pid ? age > LOCK_MAX_MS || (info.host === os.hostname() && !alive(info.pid)) : age > LOCK_BLANK_MS;
     if (!stale) return false;
-    const aside = `${lockPath}.stale-${crypto.randomBytes(6).toString('hex')}`;
+    const breakLock = tryAcquireBreakLock();
+    if (!breakLock) return false;
     try {
-      fs.renameSync(lockPath, aside);
-    } catch {
-      return true;
-    }
-    let moved = null;
-    try {
-      moved = JSON.parse(fs.readFileSync(aside, 'utf8'));
-    } catch {
-      // A folder or a blank file: nothing to put back.
-    }
-    if (moved?.nonce && moved.nonce !== info?.nonce) {
+      let st2;
       try {
-        fs.linkSync(aside, lockPath);
-        // Its owner finished while it was aside (see release): put back, it would hold everyone off for nothing.
-        const done = `${lockPath}.done-${moved.nonce}`;
-        if (fs.existsSync(done)) {
-          if (lockInfo()?.nonce === moved.nonce) fs.rmSync(lockPath, { force: true });
-          fs.rmSync(done, { force: true });
-        }
+        st2 = fs.statSync(lockPath);
       } catch {
-        // Yet another writer holds it now.
+        return true;
+      }
+      const info2 = lockInfo();
+      const age2 = Date.now() - st2.mtimeMs;
+      const stale2 = info2?.pid ? age2 > LOCK_MAX_MS || (info2.host === os.hostname() && !alive(info2.pid)) : age2 > LOCK_BLANK_MS;
+      if (!stale2) return false;
+      const aside = `${lockPath}.stale-${crypto.randomBytes(6).toString('hex')}`;
+      try {
+        fs.renameSync(lockPath, aside);
+      } catch {
+        return true;
+      }
+      let moved = null;
+      try {
+        moved = JSON.parse(fs.readFileSync(aside, 'utf8'));
+      } catch {
+        // A folder or a blank file: nothing to put back.
+      }
+      let restored = false;
+      if (moved?.nonce && moved.nonce !== info2?.nonce) {
+        try {
+          fs.linkSync(aside, lockPath);
+          restored = true;
+          // Its owner finished while it was aside (see release): put back, it would hold everyone off for nothing.
+          const done = `${lockPath}.done-${moved.nonce}`;
+          if (fs.existsSync(done)) {
+            if (lockInfo()?.nonce === moved.nonce) fs.rmSync(lockPath, { force: true });
+            fs.rmSync(done, { force: true });
+            restored = false;
+          }
+        } catch {
+          // Yet another writer holds it now.
+          restored = true;
+        }
+      }
+      fs.rmSync(aside, { recursive: true, force: true });
+      return !restored;
+    } finally {
+      try {
+        fs.rmSync(breakLock, { force: true });
+      } catch {
+        // Best-effort cleanup.
       }
     }
-    fs.rmSync(aside, { recursive: true, force: true });
-    return true;
   }
 
   // The resolved board, rebuilt when the config or an item source changes on disk.
@@ -376,7 +416,13 @@ export function openStore(boardDir = findBoardDir(), { cwd = process.cwd(), lock
     const tmp = `${boardPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     let renamed = false;
     try {
-      fs.writeFileSync(tmp, `${JSON.stringify(plan.board, null, 2)}\n`);
+      const fd = fs.openSync(tmp, 'w');
+      try {
+        fs.writeSync(fd, `${JSON.stringify(plan.board, null, 2)}\n`);
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
       fs.renameSync(tmp, boardPath);
       renamed = true;
     } finally {
@@ -485,8 +531,12 @@ export function openStore(boardDir = findBoardDir(), { cwd = process.cwd(), lock
       if (ok.length) {
         const text = ok.map((e) => JSON.stringify(e)).join('\n') + '\n';
         fs.appendFileSync(eventsPath, text);
-        fold.offset += Buffer.byteLength(text);
-        fold.mark = markOf(fold.offset);
+        try {
+          fold.offset += Buffer.byteLength(text);
+          fold.mark = markOf(fold.offset);
+        } catch {
+          fold = null;
+        }
       }
     } catch (err) {
       // Events of this batch were applied to the shared fold but never written: fold again next time.

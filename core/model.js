@@ -215,7 +215,7 @@ function trackItemId(state, id) {
   if (m) {
     const prefix = m[1];
     const num = Number(m[2]);
-    if (num > (state.nextId[prefix] || 0)) state.nextId[prefix] = num;
+    if (Number.isSafeInteger(num) && num < Number.MAX_SAFE_INTEGER && num > (state.nextId[prefix] || 0)) state.nextId[prefix] = num;
   }
 }
 
@@ -1339,7 +1339,7 @@ export function suggestionPlan(state, id, { guard = false, now = Date.now() } = 
     if (p.agent !== HUMAN && b && !b.frozen && !holder) {
       out.events.push({ type: 'block.reserve', agent: p.agent, block: it.block, intent: it.title });
       taken[it.block] = p.agent;
-    } else if (p.agent !== HUMAN && b && !b.frozen && holder !== p.agent) out.events.push({ type: 'block.queue', block: it.block, item: it.id });
+    }
     out.given.push({ item: it.id, agent: p.agent });
     if (!got.has(p.agent)) got.set(p.agent, []);
     got.get(p.agent).push(`${it.id} (${it.title})`);
@@ -1448,11 +1448,13 @@ export function makeEvent(state, type, by, payload = {}, now = Date.now(), rand 
       const re = new RegExp(`^${prefix}(\\d+)$`);
       for (const id of Object.keys(state.items || {})) {
         const m = re.exec(id);
-        if (m) n = Math.max(n, Number(m[1]));
+        const num = m ? Number(m[1]) : 0;
+        if (Number.isSafeInteger(num) && num < Number.MAX_SAFE_INTEGER) n = Math.max(n, num);
       }
       for (const id of state.deleted || []) {
         const m = re.exec(id);
-        if (m) n = Math.max(n, Number(m[1]));
+        const num = m ? Number(m[1]) : 0;
+        if (Number.isSafeInteger(num) && num < Number.MAX_SAFE_INTEGER) n = Math.max(n, num);
       }
     }
     e.item = { ...e.item, id: `${prefix}${n + 1}` };
@@ -1647,12 +1649,12 @@ function checkShape(e, now) {
   }
   if (e.type === 'item.update' || e.type === 'item.delete' || ((e.type === 'block.queue' || e.type === 'block.unqueue') && given(e.item))) checks.push(id(e.item, 'item'));
   if (e.type === 'item.update') {
-    if (e.assignee !== undefined && e.assignee !== null) checks.push(id(e.assignee, 'agent'));
+    if (given(e.assignee)) checks.push(id(e.assignee, 'agent'));
     if (e.title !== undefined) {
       if (typeof e.title !== 'string') checks.push('title must be a string.');
       else if (e.title.length > MAX_TITLE_LEN) checks.push(`title is too long (max ${MAX_TITLE_LEN} characters).`);
     }
-    if (e.detail !== undefined) {
+    if (e.detail !== undefined && e.detail !== null) {
       if (typeof e.detail !== 'string') checks.push('detail must be a string.');
       else if (e.detail.length > MAX_TEXT_LEN) checks.push(`detail is too long (max ${MAX_TEXT_LEN} characters).`);
     }

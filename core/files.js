@@ -54,6 +54,9 @@ export function changedFiles(root, { staged = false, since = null } = {}) {
     stdio: ['ignore', 'pipe', 'ignore'],
   }).split('\0').filter(Boolean);
   if (staged) return run(['diff', '--cached', '--name-only', '-z']);
-  if (since) return [...new Set(run(['diff', '--name-only', '-z', `${since}...HEAD`]).concat(run(['diff', '--name-only', '-z'])))];
+  if (since) {
+    if (typeof since !== 'string' || since.startsWith('-')) throw new Error(`Invalid git ref: ${since}`);
+    return [...new Set(run(['diff', '--name-only', '-z', `${since}...HEAD`, '--']).concat(run(['diff', '--name-only', '-z'])))];
+  }
   return [...new Set(run(['diff', '--name-only', '-z', 'HEAD']).concat(run(['ls-files', '-z', '--others', '--exclude-standard'])))];
 }

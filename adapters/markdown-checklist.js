@@ -49,7 +49,8 @@ export function importChecklist(text, src, board) {
       cur = { heading, text: m[1], line: i + 1 };
       continue;
     }
-    if (cur && /^\s{2,}\S/.test(line) && !/^\s*[-*]\s+\[[ xX]\]/.test(line)) cur.text += ` ${line.trim()}`;
+    if (cur && /^\s*[-*]\s+\[[ xX]\]/.test(line)) flush();
+    else if (cur && /^\s{2,}\S/.test(line)) cur.text += ` ${line.trim()}`;
     else if (cur && (!line.trim() || /^\S/.test(line))) flush();
   }
   flush();

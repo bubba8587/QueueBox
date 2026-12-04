@@ -80,9 +80,10 @@ async function answers(port, boardDir, timeout = 800) {
         if (data.board !== undefined) return data.board === ours.name;
         return false;
       }
+      if (healthRes.status !== 404) return false;
     } catch (err) {
       if (err?.name === 'TimeoutError' || err?.name === 'AbortError') return false;
-      // Fall through to /api/board fallback for older servers or transient errors.
+      return false;
     }
     const res = await fetch(`http://127.0.0.1:${port}/api/board`, {
       headers,
@@ -110,6 +111,14 @@ async function withServerLock(boardDir, fn, { waitMs = SERVER_LOCK_WAIT_MS, stal
   const nonce = crypto.randomBytes(9).toString('hex');
   const mine = JSON.stringify({ pid: process.pid, host: os.hostname(), nonce, ts: Date.now() });
   const deadline = Date.now() + waitMs;
+  const breakPath = `${lockPath}.break`;
+  const readLock = () => {
+    try {
+      return JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+    } catch {
+      return null;
+    }
+  };
   for (;;) {
     try {
       fs.writeFileSync(lockPath, mine, { flag: 'wx' });
@@ -119,48 +128,85 @@ async function withServerLock(boardDir, fn, { waitMs = SERVER_LOCK_WAIT_MS, stal
       let broken = false;
       try {
         const st = fs.statSync(lockPath);
-        let info = null;
-        try {
-          info = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
-        } catch {
-          info = null;
-        }
+        const info = readLock();
         const age = Date.now() - st.mtimeMs;
         const stale = info?.pid ? age > staleMs || (info.host === os.hostname() && !alive(info.pid)) : age > 5000;
         if (stale) {
-          const aside = `${lockPath}.stale-${crypto.randomBytes(6).toString('hex')}`;
-          let movedAside = false;
+          let haveBreak = false;
           try {
-            fs.renameSync(lockPath, aside);
-            movedAside = true;
-          } catch (renameErr) {
-            if (renameErr.code === 'ENOENT') broken = true;
-            else throw renameErr;
-          }
-          if (movedAside) {
-            try {
-              let moved = null;
+            fs.writeFileSync(breakPath, String(process.pid), { flag: 'wx' });
+            haveBreak = true;
+          } catch (bpErr) {
+            if (bpErr.code === 'EEXIST') {
               try {
-                moved = JSON.parse(fs.readFileSync(aside, 'utf8'));
+                if (Date.now() - fs.statSync(breakPath).mtimeMs > 2000) fs.rmSync(breakPath, { force: true });
               } catch {
-                moved = null;
+                // Gone already.
               }
-              if (moved?.nonce && moved.nonce !== info?.nonce) {
-                try {
-                  fs.linkSync(aside, lockPath);
-                } catch {
-                  // Another caller already acquired the lock.
+            }
+          }
+          if (haveBreak) {
+            try {
+              let st2;
+              try {
+                st2 = fs.statSync(lockPath);
+              } catch (st2Err) {
+                if (st2Err.code === 'ENOENT') broken = true;
+                st2 = null;
+              }
+              if (st2) {
+                const info2 = readLock();
+                const age2 = Date.now() - st2.mtimeMs;
+                const stale2 = info2?.pid ? age2 > staleMs || (info2.host === os.hostname() && !alive(info2.pid)) : age2 > 5000;
+                if (stale2) {
+                  const aside = `${lockPath}.stale-${crypto.randomBytes(6).toString('hex')}`;
+                  let movedAside = false;
+                  try {
+                    fs.renameSync(lockPath, aside);
+                    movedAside = true;
+                  } catch (renameErr) {
+                    if (renameErr.code === 'ENOENT') broken = true;
+                  }
+                  if (movedAside) {
+                    try {
+                      let moved = null;
+                      try {
+                        moved = JSON.parse(fs.readFileSync(aside, 'utf8'));
+                      } catch {
+                        moved = null;
+                      }
+                      if (moved?.nonce && moved.nonce !== info2?.nonce) {
+                        try {
+                          fs.linkSync(aside, lockPath);
+                          const done = `${lockPath}.done-${moved.nonce}`;
+                          if (fs.existsSync(done)) {
+                            if (readLock()?.nonce === moved.nonce) fs.rmSync(lockPath, { force: true });
+                            fs.rmSync(done, { force: true });
+                            broken = true;
+                          }
+                        } catch {
+                          // Another caller already acquired the lock.
+                        }
+                      } else {
+                        broken = true;
+                      }
+                    } finally {
+                      fs.rmSync(aside, { force: true });
+                    }
+                  }
                 }
-              } else {
-                broken = true;
               }
             } finally {
-              fs.rmSync(aside, { force: true });
+              try {
+                fs.rmSync(breakPath, { force: true });
+              } catch {
+                // Best-effort cleanup.
+              }
             }
           }
         }
-      } catch {
-        broken = true;
+      } catch (statErr) {
+        if (statErr.code === 'ENOENT') broken = true;
       }
       if (broken && Date.now() <= deadline) continue;
       if (Date.now() > deadline) throw new Error(`Timed out waiting for daemon lock (${lockPath}).`);
@@ -170,9 +216,17 @@ async function withServerLock(boardDir, fn, { waitMs = SERVER_LOCK_WAIT_MS, stal
   try {
     return await fn();
   } finally {
+    const done = `${lockPath}.done-${nonce}`;
     try {
-      const current = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
-      if (current?.nonce === nonce) fs.rmSync(lockPath, { force: true });
+      fs.writeFileSync(done, '');
+    } catch {
+      // Best-effort done marker.
+    }
+    try {
+      if (readLock()?.nonce === nonce) {
+        fs.rmSync(lockPath, { force: true });
+        fs.rmSync(done, { force: true });
+      }
     } catch {
       // Already removed or replaced.
     }
@@ -193,6 +247,11 @@ export async function ensureServer(boardDir, { port, wait = true, waitChecks = 5
     const running = await runningServer(boardDir);
     if (running) return { ...running, started: false };
     const prev = readInfo(boardDir);
+    // If another `wait: false` caller just spawned a server that is still booting, don't spawn a duplicate.
+    if (!wait && prev?.pid && prev?.port && alive(prev.pid)) {
+      const startedMs = prev.startedAt ? Date.parse(prev.startedAt) : 0;
+      if (startedMs && Date.now() - startedMs < 5000) return { ...prev, started: false };
+    }
     const wanted = [port, prev?.port, ...Array.from({ length: LAST_PORT - FIRST_PORT + 1 }, (_, i) => FIRST_PORT + i)].filter(Boolean);
     let chosen = null;
     for (const p of new Set(wanted)) {
@@ -237,6 +296,14 @@ export async function ensureServer(boardDir, { port, wait = true, waitChecks = 5
         } catch {
           // Process may have already exited.
         }
+        for (let i = 0; i < 10 && alive(child.pid); i++) await new Promise((r) => setTimeout(r, 50));
+        if (alive(child.pid)) {
+          try {
+            process.kill(child.pid, 'SIGKILL');
+          } catch {
+            // Process may have already exited.
+          }
+        }
         forget(boardDir, info);
         throw new Error(`The board server did not answer on port ${chosen} in time; see ${logFile(boardDir)}.`);
       }
@@ -246,37 +313,39 @@ export async function ensureServer(boardDir, { port, wait = true, waitChecks = 5
 }
 
 export async function stopServer(boardDir) {
-  const info = readInfo(boardDir);
-  if (!info?.pid || !alive(info.pid)) {
-    if (info?.pid) forget(boardDir, info);
-    return false;
-  }
-  // Verify the recorded PID/port is still our QueueBox server before sending SIGTERM (avoid killing a recycled PID).
-  if (!info.port || !(await answers(info.port, boardDir, 800))) {
-    forget(boardDir, info);
-    return false;
-  }
-  try {
-    process.kill(info.pid, 'SIGTERM');
-  } catch (err) {
-    if (err.code === 'ESRCH') {
+  return withServerLock(boardDir, async () => {
+    const info = readInfo(boardDir);
+    if (!info?.pid || !alive(info.pid)) {
+      if (info?.pid) forget(boardDir, info);
+      return false;
+    }
+    // Verify the recorded PID/port is still our QueueBox server before sending SIGTERM (avoid killing a recycled PID).
+    if (!info.port || !(await answers(info.port, boardDir, 800))) {
       forget(boardDir, info);
       return false;
     }
-    if (err.code === 'EPERM') return false;
-    throw err;
-  }
-  for (let i = 0; i < 30 && alive(info.pid); i++) await new Promise((r) => setTimeout(r, 100));
-  if (alive(info.pid)) {
     try {
-      process.kill(info.pid, 'SIGKILL');
+      process.kill(info.pid, 'SIGTERM');
     } catch (err) {
-      if (err.code !== 'ESRCH' && err.code !== 'EPERM') throw err;
+      if (err.code === 'ESRCH') {
+        forget(boardDir, info);
+        return false;
+      }
+      if (err.code === 'EPERM') return false;
+      throw err;
     }
-    for (let i = 0; i < 10 && alive(info.pid); i++) await new Promise((r) => setTimeout(r, 50));
-  }
-  forget(boardDir, info);
-  return true;
+    for (let i = 0; i < 30 && alive(info.pid); i++) await new Promise((r) => setTimeout(r, 100));
+    if (alive(info.pid)) {
+      try {
+        process.kill(info.pid, 'SIGKILL');
+      } catch (err) {
+        if (err.code !== 'ESRCH' && err.code !== 'EPERM') throw err;
+      }
+      for (let i = 0; i < 10 && alive(info.pid); i++) await new Promise((r) => setTimeout(r, 50));
+    }
+    forget(boardDir, info);
+    return true;
+  });
 }
 
 // Stopped, but the port is remembered, so the next `qb up` serves the board where its tabs and briefings point (B15).
