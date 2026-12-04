@@ -164,9 +164,20 @@ export function SideColumn({ onTileMenu }) {
 
   return (
     html`<aside class=${`side${roster ? ' roster' : ''}`} id="side" aria-label="Agents">
-      <${NeedsYou} st=${st} now=${now} visibleAgents=${visibleAgents} onReadLast=${readLast} onOpenMessage=${openMessage} />
+      <${NeedsYou}
+        st=${st}
+        now=${now}
+        visibleAgents=${visibleAgents}
+        onReadLast=${readLast}
+        onOpenMessage=${openMessage}
+      />
       <${UpNextWindow} st=${st} now=${now} visibleAgents=${visibleAgents} onTileMenu=${onTileMenu} />
-      <section class="win you" data-win="human" hidden=${!human?.held?.length} style=${{ '--ac': 'var(--human)', '--aci': 'var(--slot-gray-ink)' }}>
+      <section
+        class="win you"
+        data-win="human"
+        hidden=${!human?.held?.length}
+        style=${{ '--ac': 'var(--human)', '--aci': 'var(--slot-gray-ink)' }}
+      >
         <div class="win-head">
           <span class="disc">
             <${AgentFace} agent=${human} />
@@ -187,16 +198,32 @@ export function SideColumn({ onTileMenu }) {
       <${MergeQueue} />
       <div class="agents">
         ${visibleAgents.map(({ a, p, since }) => (
-          html`<${AgentWindow} key=${a.id} a=${a} p=${p} since=${since} st=${st} now=${now} activeAgentIds=${activeAgentIds} isOpen=${openDetails.has(a.id)} onToggleOpen=${() =>
+          html`<${AgentWindow}
+            key=${a.id}
+            a=${a}
+            p=${p}
+            since=${since}
+            st=${st}
+            now=${now}
+            activeAgentIds=${activeAgentIds}
+            isOpen=${openDetails.has(a.id)}
+            onToggleOpen=${() =>
               setOpenDetails((prev) => {
                 const next = new Set(prev);
                 if (next.has(a.id)) next.delete(a.id);
                 else next.add(a.id);
                 return next;
-              })} onReadLast=${readLast} onOpenMessage=${openMessage} onTileMenu=${onTileMenu} />`
+              })}
+            onReadLast=${readLast}
+            onOpenMessage=${openMessage}
+            onTileMenu=${onTileMenu}
+          />`
         ))}
       </div>
-      <div class="side-empty" hidden=${visibleAgents.length > 0 || s.mode === 'snapshot'}>No agents yet. Start Claude Code in this repository and it shows up here by itself; any other agent joins with${' '}<code>qb join</code>.</div>
+      <div class="side-empty" hidden=${visibleAgents.length > 0 || s.mode === 'snapshot'}>
+        No agents yet. Start Claude Code in this repository and it shows up here by itself; any other agent joins with${' '}
+        <code>qb join</code>.
+      </div>
     </aside>`
   );
 }
@@ -216,7 +243,15 @@ function NeedsYou({ st, now, visibleAgents, onReadLast, onOpenMessage }) {
           warn: 5 * MIN,
           over: 15 * MIN,
           acts: (
-            html`<button class="btn sm confirm" type="button" data-act="open" data-arg=${q.id} data-pop=${`q:${q.id}`} aria-haspopup="dialog" aria-expanded=${String(s.popover?.key === `q:${q.id}`)} onClick=${(e) =>
+            html`<button
+              class="btn sm confirm"
+              type="button"
+              data-act="open"
+              data-arg=${q.id}
+              data-pop=${`q:${q.id}`}
+              aria-haspopup="dialog"
+              aria-expanded=${String(s.popover?.key === `q:${q.id}`)}
+              onClick=${(e) =>
                 store.openPopover({
                   key: `q:${q.id}`,
                   trackedKey: `q:${q.id}`,
@@ -227,7 +262,10 @@ function NeedsYou({ st, now, visibleAgents, onReadLast, onOpenMessage }) {
                   placeholder: 'Your answer',
                   quick: ['yes', 'nah', 'NO WAY', 'IDK', 'IDC'],
                   actions: [{ label: 'Reply', cls: 'confirm', run: (val) => val.trim() ? store.act.answer(q.id, val.trim()) : false }],
-                })}>Answer</button>`
+                })}
+            >
+              Answer
+            </button>`
           ),
         });
       }
@@ -246,9 +284,19 @@ function NeedsYou({ st, now, visibleAgents, onReadLast, onOpenMessage }) {
             acts: (
               html`
                 ${it.block && (
-                  html`<button class="btn sm" type="button" data-act="block" data-arg=${it.block} onClick=${() => store.select(it.block)}>Show</button>`
+                  html`<button class="btn sm" type="button" data-act="block" data-arg=${it.block} onClick=${() => store.select(it.block)}>
+                    Show
+                  </button>`
                 )}
-                <button class="icon-btn" type="button" data-act="message" data-arg=${a.id} aria-label=${`Message ${a.name}`} title="Message" onClick=${() => onOpenMessage(a.id)}>
+                <button
+                  class="icon-btn"
+                  type="button"
+                  data-act="message"
+                  data-arg=${a.id}
+                  aria-label=${`Message ${a.name}`}
+                  title="Message"
+                  onClick=${() => onOpenMessage(a.id)}
+                >
                   <${Icon} name="mail" />
                 </button>
               `
@@ -264,7 +312,15 @@ function NeedsYou({ st, now, visibleAgents, onReadLast, onOpenMessage }) {
           warn: 5 * MIN,
           over: 15 * MIN,
           acts: (
-            html`<button class="icon-btn" type="button" data-act="message" data-arg=${a.id} aria-label=${`Message ${a.name}`} title="Message" onClick=${() => onOpenMessage(a.id)}>
+            html`<button
+              class="icon-btn"
+              type="button"
+              data-act="message"
+              data-arg=${a.id}
+              aria-label=${`Message ${a.name}`}
+              title="Message"
+              onClick=${() => onOpenMessage(a.id)}
+            >
               <${Icon} name="mail" />
             </button>`
           ),
@@ -281,9 +337,26 @@ function NeedsYou({ st, now, visibleAgents, onReadLast, onOpenMessage }) {
         acts: (
           html`
             ${a.last && (
-              html`<button class="btn sm" type="button" data-act="read" data-arg=${a.id} data-pop=${`l:${a.id}`} onClick=${(e) => onReadLast(e.currentTarget, a.id)}>Read</button>`
+              html`<button
+                class="btn sm"
+                type="button"
+                data-act="read"
+                data-arg=${a.id}
+                data-pop=${`l:${a.id}`}
+                onClick=${(e) => onReadLast(e.currentTarget, a.id)}
+              >
+                Read
+              </button>`
             )}
-            <button class="icon-btn" type="button" data-act="message" data-arg=${a.id} aria-label=${`Message ${a.name}`} title="Message" onClick=${() => onOpenMessage(a.id)}>
+            <button
+              class="icon-btn"
+              type="button"
+              data-act="message"
+              data-arg=${a.id}
+              aria-label=${`Message ${a.name}`}
+              title="Message"
+              onClick=${() => onOpenMessage(a.id)}
+            >
               <${Icon} name="mail" />
             </button>
           `
@@ -303,7 +376,9 @@ function NeedsYou({ st, now, visibleAgents, onReadLast, onOpenMessage }) {
         who: head.label,
         text: 'Ready to merge',
         acts: (
-          html`<button class="btn sm confirm" type="button" data-act="merge" data-arg=${wt} onClick=${() => store.act.copyMerge(wt)}>Merge</button>`
+          html`<button class="btn sm confirm" type="button" data-act="merge" data-arg=${wt} onClick=${() => store.act.copyMerge(wt)}>
+            Merge
+          </button>`
         ),
       });
     } else if (head.level === 'danger') {
@@ -314,7 +389,9 @@ function NeedsYou({ st, now, visibleAgents, onReadLast, onOpenMessage }) {
         who: head.label,
         text: head.verdict,
         acts: (
-          html`<button class="btn sm" type="button" data-act="fix" data-arg=${wt} onClick=${() => store.act.askFix(wt)}>Ask To Fix</button>`
+          html`<button class="btn sm" type="button" data-act="fix" data-arg=${wt} onClick=${() => store.act.askFix(wt)}>
+            Ask To Fix
+          </button>`
         ),
       });
     } else if (head.checks?.[0]?.action === 'rebase') {
@@ -324,7 +401,9 @@ function NeedsYou({ st, now, visibleAgents, onReadLast, onOpenMessage }) {
         who: head.label,
         text: head.verdict,
         acts: (
-          html`<button class="btn sm" type="button" data-act="rebase" data-arg=${wt} onClick=${() => store.act.askRebase(wt)}>Rebase</button>`
+          html`<button class="btn sm" type="button" data-act="rebase" data-arg=${wt} onClick=${() => store.act.askRebase(wt)}>
+            Rebase
+          </button>`
         ),
       });
     }
@@ -342,7 +421,9 @@ function NeedsYou({ st, now, visibleAgents, onReadLast, onOpenMessage }) {
       who: 'Auto-applied',
       text: n.text || sug.title,
       acts: (
-        html`<button class="btn sm" type="button" data-act="undo-apply" data-arg=${n.id} onClick=${() => store.act.undoApply(n.id)}>Undo</button>`
+        html`<button class="btn sm" type="button" data-act="undo-apply" data-arg=${n.id} onClick=${() => store.act.undoApply(n.id)}>
+          Undo
+        </button>`
       ),
     });
   }
@@ -356,7 +437,13 @@ function NeedsYou({ st, now, visibleAgents, onReadLast, onOpenMessage }) {
       who: agentName(st, sug.by),
       text: `suggests: ${sug.title}`,
       acts: (
-        html`<button class="btn sm" type="button" data-act="suggestion" data-arg=${sug.id} data-pop=${`s:${sug.id}`} onClick=${(e) =>
+        html`<button
+          class="btn sm"
+          type="button"
+          data-act="suggestion"
+          data-arg=${sug.id}
+          data-pop=${`s:${sug.id}`}
+          onClick=${(e) =>
             store.openPopover({
               key: `s:${sug.id}`,
               trackedKey: `s:${sug.id}`,
@@ -367,7 +454,10 @@ function NeedsYou({ st, now, visibleAgents, onReadLast, onOpenMessage }) {
                 { label: 'Apply', cls: 'confirm', run: () => store.act.applySuggestion(sug.id) },
                 { label: 'Dismiss', run: () => store.act.updateItem(sug.id, { status: 'wontfix' }, `Dismissed ${sug.id}.`) },
               ],
-            })}>Review</button>`
+            })}
+        >
+          Review
+        </button>`
       ),
     });
   }
@@ -453,16 +543,34 @@ function UpNextWindow({ st, now, visibleAgents, onTileMenu }) {
   const seenCount = new Map();
 
   return (
-    html`<section class=${`win upnext${entries.length > 0 ? ' has-queue' : ''}`} data-drop="queue" data-win="queue" aria-label="Up next">
+    html`<section
+      class=${`win upnext${entries.length > 0 ? ' has-queue' : ''}`}
+      data-drop="queue"
+      data-win="queue"
+      aria-label="Up next"
+    >
       <div class="win-head">
         <span class="disc plain">
           <${Icon} name="queue" />
         </span>
         <div class="win-name">Up next</div>
         <span class="win-count">${entries.length || ''}</span>
-        <button class="btn sm" type="button" disabled=${!!s.replayTs} title="Start a Claude Code session in the main checkout that takes the next queued work" onClick=${() => store.startAgent('')}>Start an Agent</button>
+        <button
+          class="btn sm"
+          type="button"
+          disabled=${!!s.replayTs}
+          title="Start a Claude Code session in the main checkout that takes the next queued work"
+          onClick=${() => store.startAgent('')}
+        >
+          Start an Agent
+        </button>
         ${showMore && (
-          html`<button class="icon-btn" type="button" data-pop="upnext-more" aria-label="More queue actions" onClick=${(e) => {
+          html`<button
+            class="icon-btn"
+            type="button"
+            data-pop="upnext-more"
+            aria-label="More queue actions"
+            onClick=${(e) => {
               const acts = [];
               if (evenPlan.length > 0) {
                 acts.push({
@@ -501,7 +609,8 @@ function UpNextWindow({ st, now, visibleAgents, onTileMenu }) {
                 title: 'Queue actions',
                 actions: acts,
               });
-            }}>
+            }}
+          >
             <${Icon} name="dots" />
           </button>`
         )}
@@ -526,7 +635,13 @@ function UpNextWindow({ st, now, visibleAgents, onTileMenu }) {
               : '';
             const bName = it.block ? blockMeta(st, it.block)?.name || it.block : '';
             return (
-              html`<div key=${`it:${it.id}`} class="q-item" data-drag-item=${it.id} style=${{ order: idx }} hidden=${isHidden}>
+              html`<div
+                key=${`it:${it.id}`}
+                class="q-item"
+                data-drag-item=${it.id}
+                style=${{ order: idx }}
+                hidden=${isHidden}
+              >
                 <span class="it-ic">
                   <${Icon} name=${it.kind} />
                 </span>
@@ -534,7 +649,12 @@ function UpNextWindow({ st, now, visibleAgents, onTileMenu }) {
                 <span class="q-title" title=${it.title}>
                   ${it.title}
                 </span>
-                <button class="q-open icon-btn" type="button" data-q="open" aria-label=${`Details for ${it.id}`} onClick=${(e) =>
+                <button
+                  class="q-open icon-btn"
+                  type="button"
+                  data-q="open"
+                  aria-label=${`Details for ${it.id}`}
+                  onClick=${(e) =>
                     store.openPopover({
                       key: `it:${it.id}`,
                       anchor: e.currentTarget,
@@ -542,7 +662,8 @@ function UpNextWindow({ st, now, visibleAgents, onTileMenu }) {
                       html: itemHtml(st, it),
                       actions: [],
                       closeLabel: 'Close',
-                    })}>
+                    })}
+                >
                   <${Icon} name="dots" />
                 </button>
                 ${bName ? (
@@ -553,7 +674,14 @@ function UpNextWindow({ st, now, visibleAgents, onTileMenu }) {
                   html`<span class="q-noblock">No block yet</span>`
                 )}
                 ${!s.replayTs && (
-                  html`<button class="icon-btn" type="button" data-q="unqueue" aria-label=${`Unqueue ${it.id}`} title="Unqueue" onClick=${() => store.act.unqueueItem(it)}>
+                  html`<button
+                    class="icon-btn"
+                    type="button"
+                    data-q="unqueue"
+                    aria-label=${`Unqueue ${it.id}`}
+                    title="Unqueue"
+                    onClick=${() => store.act.unqueueItem(it)}
+                  >
                     <${Icon} name="close" />
                   </button>`
                 )}
@@ -565,12 +693,18 @@ function UpNextWindow({ st, now, visibleAgents, onTileMenu }) {
             const expanded = openFolds.has(bid);
             const name = blockMeta(st, bid)?.name || bid;
             return (
-              html`<button key=${`fold:${bid}`} type="button" class="btn sm q-more" style=${{ order: expanded ? 1e6 + f.at : f.at }} onClick=${() => {
+              html`<button
+                key=${`fold:${bid}`}
+                type="button"
+                class="btn sm q-more"
+                style=${{ order: expanded ? 1e6 + f.at : f.at }}
+                onClick=${() => {
                   const next = new Set(openFolds);
                   if (expanded) next.delete(bid);
                   else next.add(bid);
                   setOpenFolds(next);
-                }}>
+                }}
+              >
                 ${expanded ? `Fold ${name}` : `${f.count} more in ${name}`}
               </button>`
             );
@@ -578,14 +712,24 @@ function UpNextWindow({ st, now, visibleAgents, onTileMenu }) {
         </div>
         <p class="upnext-empty">Drag a block here, or type a task below, for the next free agent.</p>
         ${!s.replayTs && (
-          html`<form class="msg upnext-ask" onSubmit=${async (e) => {
+          html`<form
+            class="msg upnext-ask"
+            onSubmit=${async (e) => {
               e.preventDefault();
               const title = askText.trim();
               if (!title) return;
               const ok = await store.act.queueText(title);
               if (ok) setAskText('');
-            }}>
-            <input class="field" type="text" placeholder="Anything for the team" aria-label="Add to Up next" value=${askText} onInput=${(e) => setAskText(e.currentTarget.value)} />
+            }}
+          >
+            <input
+              class="field"
+              type="text"
+              placeholder="Anything for the team"
+              aria-label="Add to Up next"
+              value=${askText}
+              onInput=${(e) => setAskText(e.currentTarget.value)}
+            />
             <button class="icon-btn" type="submit" aria-label="Add to Up next" disabled=${!askText.trim()}>
               <${Icon} name="send" />
             </button>
@@ -664,37 +808,72 @@ function AgentWindow({ a, p, since, st, now, activeAgentIds, isOpen, onToggleOpe
   const stateWord = a.finishing ? (p === 'idle' || p === 'gone' ? 'Stopped' : 'Finishing') : WORD[p] || p;
 
   return (
-    html`<section class=${cls} data-win=${a.id} data-drop=${`agent:${a.id}`} style=${{ '--ac': colorOf(st, a.id), '--aci': inkOf(st, a.id) }}>
+    html`<section
+      class=${cls}
+      data-win=${a.id}
+      data-drop=${`agent:${a.id}`}
+      style=${{ '--ac': colorOf(st, a.id), '--aci': inkOf(st, a.id) }}
+    >
       <div class="win-head">
         <span class="disc">
           <${AgentFace} agent=${a} />
         </span>
         <div class="win-name">${a.name}</div>
         ${(addLines || delLines) ? (
-          html`<span class="win-lines">+${addLines} −${delLines}</span>`
+          html`<span class="win-lines">
+            +${addLines} −${delLines}
+          </span>`
         ) : null}
         <span class=${`state ${p}`}>
           ${p === 'working' && !a.finishing ? (
             html`<${Timer} at=${since} watch now=${now} />`
           ) : (
-            html`${stateWord} <${Timer} at=${since} now=${now} />`
+            html`
+              ${stateWord} <${Timer} at=${since} now=${now} />
+            `
           )}
         </span>
         <div class="win-act">
           ${a.last && (
-            html`<button class="icon-btn" type="button" data-act="read" data-pop=${`l:${a.id}`} aria-label=${`Read what ${a.name} said last`} title="Read last message" onClick=${(e) => onReadLast(e.currentTarget, a.id)}>
+            html`<button
+              class="icon-btn"
+              type="button"
+              data-act="read"
+              data-pop=${`l:${a.id}`}
+              aria-label=${`Read what ${a.name} said last`}
+              title="Read last message"
+              onClick=${(e) => onReadLast(e.currentTarget, a.id)}
+            >
               <${Icon} name="note" />
             </button>`
           )}
           ${canWake && (
-            html`<button class="icon-btn" type="button" aria-label=${`Wake ${a.name}`} title="Wake" onClick=${() => store.wakeAgent(a.id)}>
+            html`<button
+              class="icon-btn"
+              type="button"
+              aria-label=${`Wake ${a.name}`}
+              title="Wake"
+              onClick=${() => store.wakeAgent(a.id)}
+            >
               <${Icon} name="play" />
             </button>`
           )}
-          <button class="icon-btn" type="button" aria-label=${`Message ${a.name}`} title="Message" onClick=${() => onOpenMessage(a.id)}>
+          <button
+            class="icon-btn"
+            type="button"
+            aria-label=${`Message ${a.name}`}
+            title="Message"
+            onClick=${() => onOpenMessage(a.id)}
+          >
             <${Icon} name="mail" />
           </button>
-          <button class="icon-btn win-more" type="button" aria-label=${`Details for ${a.name}`} aria-expanded=${String(isOpen)} onClick=${onToggleOpen}>
+          <button
+            class="icon-btn win-more"
+            type="button"
+            aria-label=${`Details for ${a.name}`}
+            aria-expanded=${String(isOpen)}
+            onClick=${onToggleOpen}
+          >
             <${Icon} name="chev" />
           </button>
         </div>
@@ -714,10 +893,11 @@ function AgentWindow({ a, p, since, st, now, activeAgentIds, isOpen, onToggleOpe
               const opacity = ended ? Math.max(0.35, 1 - (now - sub.endedAt) / SUB_FADE) : 1;
               return (
                 html`<li key=${sub.id || i} style=${{ opacity }}>
-                  <span>${sub.name || sub.role || 'subagent'}</span>
-                  ${' '}
+                  <span>${sub.name || sub.role || 'subagent'}</span>${' '}
                   ${ended ? (
-                    html`<span class="num">${sub.ok === false ? 'failed' : 'done'} · ${dur((sub.endedAt || now) - (sub.startedAt || now))}</span>`
+                    html`<span class="num">
+                      ${sub.ok === false ? 'failed' : 'done'} · ${dur((sub.endedAt || now) - (sub.startedAt || now))}
+                    </span>`
                   ) : (
                     html`<${Timer} at=${sub.startedAt || now} watch now=${now} />`
                   )}
@@ -769,7 +949,12 @@ function AgentWindow({ a, p, since, st, now, activeAgentIds, isOpen, onToggleOpe
                   )}
                   ${!s.replayTs && (
                     html`
-                      <${SelectWrap} className="q-dest" aria-label=${`Move ${it.id} to`} value=${dest} onChange=${(e) => setDestMap((prev) => ({ ...prev, [it.id]: e.currentTarget.value }))}>
+                      <${SelectWrap}
+                        className="q-dest"
+                        aria-label=${`Move ${it.id} to`}
+                        value=${dest}
+                        onChange=${(e) => setDestMap((prev) => ({ ...prev, [it.id]: e.currentTarget.value }))}
+                      >
                         <option value="queue">General Queue</option>
                         ${activeAgentIds
                           .filter((otherId) => otherId !== a.id)
@@ -779,26 +964,51 @@ function AgentWindow({ a, p, since, st, now, activeAgentIds, isOpen, onToggleOpe
                             </option>`
                           ))}
                       <//>
-                      <button class="btn sm q-send" type="button" onClick=${(e) => store.sendItem(it, dest, e.currentTarget)}>Queue</button>
+                      <button
+                        class="btn sm q-send"
+                        type="button"
+                        onClick=${(e) => store.sendItem(it, dest, e.currentTarget)}
+                      >
+                        Queue
+                      </button>
                     `
                   )}
                 </div>`
               );
             })}
             ${linedItems.length > LINED_SHOWN && (
-              html`<button type="button" class="btn sm q-more" style=${{ order: 99999 }} onClick=${() => setLinedAll(!linedAll)}>
+              html`<button
+                type="button"
+                class="btn sm q-more"
+                style=${{ order: 99999 }}
+                onClick=${() => setLinedAll(!linedAll)}
+              >
                 ${linedAll ? 'Show fewer' : `${linedItems.length - LINED_SHOWN} more lined up`}
               </button>`
             )}
           </div>`
         )}
         ${!s.replayTs && linedCount > 0 && (
-          html`<button class="btn sm win-return" type="button" onClick=${returnLinedUp}>Return Lined Up</button>`
+          html`<button class="btn sm win-return" type="button" onClick=${returnLinedUp}>
+            Return Lined Up
+          </button>`
         )}
         <div class="win-details" hidden=${!isOpen}>
           <div class="win-acts">
-            <button class="btn sm" type="button" disabled=${!!s.replayTs || p === 'gone'} onClick=${() => store.act.message(a.id, 'Give me a brief status report: what you have done, what you are on now, and anything blocking you.')}>Report</button>
-            <button class="btn sm" type="button" disabled=${!!s.replayTs || p === 'gone'} onClick=${() => store.setFinishing([a.id], !a.finishing)}>
+            <button
+              class="btn sm"
+              type="button"
+              disabled=${!!s.replayTs || p === 'gone'}
+              onClick=${() => store.act.message(a.id, 'Give me a brief status report: what you have done, what you are on now, and anything blocking you.')}
+            >
+              Report
+            </button>
+            <button
+              class="btn sm"
+              type="button"
+              disabled=${!!s.replayTs || p === 'gone'}
+              onClick=${() => store.setFinishing([a.id], !a.finishing)}
+            >
               ${a.finishing ? 'Resume' : 'Finish And Stop'}
             </button>
           </div>
@@ -813,16 +1023,30 @@ function AgentWindow({ a, p, since, st, now, activeAgentIds, isOpen, onToggleOpe
               ))}
             </ul>`
           )}
-          <form class="msg" onSubmit=${async (e) => {
+          <form
+            class="msg"
+            onSubmit=${async (e) => {
               e.preventDefault();
               const text = msgText.trim();
               if (!text) return;
               const ok = await store.act.message(a.id, text);
               if (ok) setMsgText('');
-            }}>
-            <input id=${`msg-${a.id}`} class="field" type="text" placeholder=${`Message ${a.name}`} aria-label=${`Message ${a.name}`} disabled=${!!s.replayTs} value=${msgText} onInput=${(e) => setMsgText(e.currentTarget.value)} />
+            }}
+          >
+            <input
+              id=${`msg-${a.id}`}
+              class="field"
+              type="text"
+              placeholder=${`Message ${a.name}`}
+              aria-label=${`Message ${a.name}`}
+              disabled=${!!s.replayTs}
+              value=${msgText}
+              onInput=${(e) => setMsgText(e.currentTarget.value)}
+            />
             ${unread > 0 && (
-              html`<span class="unread">${unread} unread${!soon ? `, delivered when ${a.name} next runs` : ''}</span>`
+              html`<span class="unread">
+                ${unread} unread${!soon ? `, delivered when ${a.name} next runs` : ''}
+              </span>`
             )}
             <button class="icon-btn" type="submit" aria-label=${`Send to ${a.name}`} disabled=${!!s.replayTs || !msgText.trim()}>
               <${Icon} name="send" />

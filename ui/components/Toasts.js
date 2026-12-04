@@ -46,21 +46,37 @@ export function Toasts({ inMap = true }) {
   return (
     html`<div class=${`toasts${inMap ? ' in-map' : ''}`} role="status" aria-live="polite">
       ${items.map((t) => (
-        html`<div key=${t.id} class=${`toast ${t.kind}${t.out ? ' out' : ''}`} onPointerEnter=${() => clearTimeout(timers.current.get(t.id))} onPointerLeave=${() => arm(t.id)} onClick=${() => dismiss(t.id)}>
+        html`<div
+          key=${t.id}
+          class=${`toast ${t.kind}${t.out ? ' out' : ''}`}
+          onPointerEnter=${() => clearTimeout(timers.current.get(t.id))}
+          onPointerLeave=${() => arm(t.id)}
+          onClick=${() => dismiss(t.id)}
+        >
           <span class="toast-text">${t.text}</span>
           ${t.action && (
-            html`<button class="btn sm toast-act" type="button" onClick=${(e) => {
+            html`<button
+              class="btn sm toast-act"
+              type="button"
+              onClick=${(e) => {
                 e.stopPropagation();
                 t.action.run();
                 dismiss(t.id);
-              }}>
+              }}
+            >
               ${t.action.label}
             </button>`
           )}
-          <button class="toast-close" type="button" aria-label="Dismiss" title="Dismiss" onClick=${(e) => {
+          <button
+            class="toast-close"
+            type="button"
+            aria-label="Dismiss"
+            title="Dismiss"
+            onClick=${(e) => {
               e.stopPropagation();
               dismiss(t.id);
-            }}>
+            }}
+          >
             <${Icon} name="close" />
           </button>
         </div>`

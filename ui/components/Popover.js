@@ -158,7 +158,14 @@ export function PopoverHost() {
   };
 
   return (
-    html`<div ref=${popRef} class="popover" role="dialog" aria-modal="false" aria-label=${spec.title || 'Dialog'} style=${{ position: 'fixed', zIndex: 60 }}>
+    html`<div
+      ref=${popRef}
+      class="popover"
+      role="dialog"
+      aria-modal="false"
+      aria-label=${spec.title || 'Dialog'}
+      style=${{ position: 'fixed', zIndex: 60 }}
+    >
       ${spec.title && (
         html`<div class="pop-head">
           <div class="pop-title">${spec.title}</div>
@@ -173,32 +180,52 @@ export function PopoverHost() {
         ${spec.quick && spec.quick.length > 0 && (
           html`<div class="chips" role="group" aria-label="Quick replies">
             ${spec.quick.map((q) => (
-              html`<button key=${q} type="button" class="chip" onClick=${() => {
+              html`<button
+                key=${q}
+                type="button"
+                class="chip"
+                onClick=${() => {
                   setText(q);
                   drafts.set(spec.key, q);
                   if (spec.actions?.[0]) runAction(spec.actions[0], q);
-                }}>
+                }}
+              >
                 ${q}
               </button>`
             ))}
           </div>`
         )}
         ${spec.field && (
-          html`<textarea ref=${fieldRef} class="field" rows=${spec.rows || 3} placeholder=${spec.placeholder || ''} aria-label=${spec.fieldLabel || spec.title || 'Reply'} value=${text} onInput=${(e) => {
+          html`<textarea
+            ref=${fieldRef}
+            class="field"
+            rows=${spec.rows || 3}
+            placeholder=${spec.placeholder || ''}
+            aria-label=${spec.fieldLabel || spec.title || 'Reply'}
+            value=${text}
+            onInput=${(e) => {
               const v = e.currentTarget.value;
               setText(v);
               drafts.set(spec.key, v);
-            }} onKeyDown=${(e) => {
+            }}
+            onKeyDown=${(e) => {
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && spec.actions?.[0]) {
                 e.preventDefault();
                 runAction(spec.actions[0]);
               }
-            }} />`
+            }}
+          />`
         )}
       </div>
       <div class="pop-foot">
         ${(spec.actions || []).map((a, idx) => (
-          html`<button key=${idx} type="button" class=${`btn sm${a.cls ? ` ${a.cls}` : ''}`} disabled=${busy} onClick=${() => runAction(a)}>
+          html`<button
+            key=${idx}
+            type="button"
+            class=${`btn sm${a.cls ? ` ${a.cls}` : ''}`}
+            disabled=${busy}
+            onClick=${() => runAction(a)}
+          >
             ${a.label}
           </button>`
         ))}
@@ -307,7 +334,15 @@ export function NewItemPopover() {
   };
 
   return (
-    html`<form ref=${formRef} class="popover new-item" role="dialog" aria-modal="false" aria-label="New Item" style=${{ position: 'fixed', zIndex: 60 }} onSubmit=${submit}>
+    html`<form
+      ref=${formRef}
+      class="popover new-item"
+      role="dialog"
+      aria-modal="false"
+      aria-label="New Item"
+      style=${{ position: 'fixed', zIndex: 60 }}
+      onSubmit=${submit}
+    >
       <div class="pop-head">
         <div class="pop-title">New item</div>
         <button class="icon-btn" type="button" aria-label="Close" onClick=${() => store.closeNewItem(true)}>
@@ -316,20 +351,28 @@ export function NewItemPopover() {
       </div>
       <div class="pop-body">
         <div class="ni-row">
-          <${SelectWrap} aria-label="Kind" value=${kind} onChange=${(e) => {
+          <${SelectWrap}
+            aria-label="Kind"
+            value=${kind}
+            onChange=${(e) => {
               const v = e.currentTarget.value;
               setKind(v);
               newItemDraft.kind = v;
-            }}>
+            }}
+          >
             <option value="bug">Bug</option>
             <option value="task">Task</option>
           <//>
-          <${SelectWrap} aria-label="Block" value=${block} onChange=${(e) => {
+          <${SelectWrap}
+            aria-label="Block"
+            value=${block}
+            onChange=${(e) => {
               const v = e.currentTarget.value;
               setBlock(v);
               newItemDraft.block = v;
               setPicked(true);
-            }}>
+            }}
+          >
             <option value="">No block yet</option>
             ${blocks.map((b) => (
               html`<option key=${b.id} value=${b.id}>
@@ -338,7 +381,14 @@ export function NewItemPopover() {
             ))}
           <//>
         </div>
-        <input ref=${titleRef} class="field" type="text" placeholder="What needs fixing or doing?" aria-label="Title" value=${title} onInput=${(e) => {
+        <input
+          ref=${titleRef}
+          class="field"
+          type="text"
+          placeholder="What needs fixing or doing?"
+          aria-label="Title"
+          value=${title}
+          onInput=${(e) => {
             const v = e.currentTarget.value;
             setTitle(v);
             newItemDraft.title = v;
@@ -349,21 +399,34 @@ export function NewItemPopover() {
                 newItemDraft.block = g;
               }
             }
-          }} />
-        <textarea class="field" rows=${3} placeholder="Details (optional)" aria-label="Details" value=${detail} onInput=${(e) => {
+          }}
+        />
+        <textarea
+          class="field"
+          rows=${3}
+          placeholder="Details (optional)"
+          aria-label="Details"
+          value=${detail}
+          onInput=${(e) => {
             const v = e.currentTarget.value;
             setDetail(v);
             newItemDraft.detail = v;
-          }} onKeyDown=${(e) => {
+          }}
+          onKeyDown=${(e) => {
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
               e.preventDefault();
               submit();
             }
-          }} />
+          }}
+        />
       </div>
       <div class="pop-foot">
-        <button class="btn sm confirm" type="submit" disabled=${!title.trim()}>Add</button>
-        <button class="btn sm" type="button" onClick=${() => store.closeNewItem(true)}>Cancel</button>
+        <button class="btn sm confirm" type="submit" disabled=${!title.trim()}>
+          Add
+        </button>
+        <button class="btn sm" type="button" onClick=${() => store.closeNewItem(true)}>
+          Cancel
+        </button>
       </div>
     </form>`
   );

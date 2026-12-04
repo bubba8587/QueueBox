@@ -133,12 +133,21 @@ export function BlockTile({ id, inTray = false, order, onContextMenu }) {
   };
 
   return (
-    html`<div ref=${ref} class=${cls} data-block=${id} tabIndex=${0} role="button" title=${meta.name} style=${style} onContextMenu=${(e) => {
+    html`<div
+      ref=${ref}
+      class=${cls}
+      data-block=${id}
+      tabIndex=${0}
+      role="button"
+      title=${meta.name}
+      style=${style}
+      onContextMenu=${(e) => {
         if (onContextMenu) {
           e.preventDefault();
           onContextMenu(id, e.clientX, e.clientY, e.currentTarget);
         }
-      }} onKeyDown=${(e) => {
+      }}
+      onKeyDown=${(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           store.select(id);
@@ -149,7 +158,8 @@ export function BlockTile({ id, inTray = false, order, onContextMenu }) {
             onContextMenu(id, r.left + 8, r.bottom + 4, e.currentTarget);
           }
         }
-      }}>
+      }}
+    >
       <div class="tile-name">${meta.name}</div>
       <div class="tile-badges">
         ${trespass && (
@@ -204,9 +214,13 @@ export function BlockTile({ id, inTray = false, order, onContextMenu }) {
         )}
         ${chg && (
           html`
-            <span class="badge chg-total">+${chg.add} −${chg.del}</span>
+            <span class="badge chg-total">
+              +${chg.add} −${chg.del}
+            </span>
             ${chg.overlap.length > 0 && (
-              html`<span class="badge danger">${chg.overlap.length} ${chg.overlap.length === 1 ? 'file overlaps' : 'files overlap'}</span>`
+              html`<span class="badge danger">
+                ${chg.overlap.length} ${chg.overlap.length === 1 ? 'file overlaps' : 'files overlap'}
+              </span>`
             )}
           `
         )}
@@ -215,7 +229,11 @@ export function BlockTile({ id, inTray = false, order, onContextMenu }) {
       </div>
       <div class="feet">
         ${feet.map((a) => (
-          html`<i key=${a} style=${{ '--fc': colorOf(st, a), '--fci': inkOf(st, a) }} title="Passed through">
+          html`<i
+            key=${a}
+            style=${{ '--fc': colorOf(st, a), '--fci': inkOf(st, a) }}
+            title="Passed through"
+          >
             <${AgentFace} agent=${st.agents[a]} />
           </i>`
         ))}
@@ -224,7 +242,11 @@ export function BlockTile({ id, inTray = false, order, onContextMenu }) {
       ${lens === 'changes' && chg && (
         html`<div class=${`chg-bar${chg.overlap.length ? ' overlap' : ''}`} aria-hidden="true">
           ${chg.agents.map((a, idx) => (
-            html`<i key=${a.agent || idx} class=${`seg ${a.stage}`} style=${{ flexGrow: Math.max(1, a.add + a.del), '--sc': a.agent ? colorOf(st, a.agent) : 'var(--text-dim)' }} />`
+            html`<i
+              key=${a.agent || idx}
+              class=${`seg ${a.stage}`}
+              style=${{ flexGrow: Math.max(1, a.add + a.del), '--sc': a.agent ? colorOf(st, a.agent) : 'var(--text-dim)' }}
+            />`
           ))}
         </div>`
       )}
@@ -258,7 +280,14 @@ export function BlockSocket({ id }) {
     : undefined;
 
   return (
-    html`<div class=${cls} data-socket=${id} hidden=${!away} title=${b.holder ? 'Reserved' : 'Up next'} style=${style} onClick=${() => store.select(id)}>
+    html`<div
+      class=${cls}
+      data-socket=${id}
+      hidden=${!away}
+      title=${b.holder ? 'Reserved' : 'Up next'}
+      style=${style}
+      onClick=${() => store.select(id)}
+    >
       <div class="sk-name">${meta.name}</div>
       <div class="sk-foot">
         <span class="sk-who">

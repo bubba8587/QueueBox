@@ -268,22 +268,47 @@ export function Timeline() {
   };
 
   return (
-    html`<section class=${`timeline${folded ? ' folded' : ''}${resizing ? ' resizing' : ''}`} id="timeline" aria-label="Timeline" ref=${rootRef}>
-      <div class="tl-grip" role="separator" tabIndex=${0} aria-orientation="horizontal" aria-label="Timeline height" title="Timeline height" onPointerDown=${onGripDown} onDblClick=${() => applyHeight(null, true)} onKeyDown=${(e) => {
+    html`<section
+      class=${`timeline${folded ? ' folded' : ''}${resizing ? ' resizing' : ''}`}
+      id="timeline"
+      aria-label="Timeline"
+      ref=${rootRef}
+    >
+      <div
+        class="tl-grip"
+        role="separator"
+        tabIndex=${0}
+        aria-orientation="horizontal"
+        aria-label="Timeline height"
+        title="Timeline height"
+        onPointerDown=${onGripDown}
+        onDblClick=${() => applyHeight(null, true)}
+        onKeyDown=${(e) => {
           if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
           e.preventDefault();
           applyHeight((bodyRef.current?.offsetHeight || 0) + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 64 : 16), true);
-        }} />
+        }}
+      />
       <div class="tl-head">
-        <button class="icon-btn" type="button" aria-label=${playing ? 'Pause' : 'Replay'} onClick=${() => (playing ? stopPlay() : startPlay())}>
+        <button
+          class="icon-btn"
+          type="button"
+          aria-label=${playing ? 'Pause' : 'Replay'}
+          onClick=${() => (playing ? stopPlay() : startPlay())}
+        >
           <${Icon} name=${playing ? 'pause' : 'play'} />
         </button>
         <div class="seg" role="group" aria-label="Time range">
           ${RANGES.map(([label, ms]) => (
-            html`<button key=${label} type="button" aria-pressed=${String(ms === range)} onClick=${() => {
+            html`<button
+              key=${label}
+              type="button"
+              aria-pressed=${String(ms === range)}
+              onClick=${() => {
                 cacheKeyRef.current = '';
                 setRange(ms);
-              }}>
+              }}
+            >
               ${label}
             </button>`
           ))}
@@ -291,25 +316,47 @@ export function Timeline() {
         <span class="tl-time" hidden=${!store.replayTs}>
           ${store.replayTs ? clock(store.replayTs) : ''}
         </span>
-        <button class="btn sm" type="button" hidden=${!store.replayTs} onClick=${() => {
+        <button
+          class="btn sm"
+          type="button"
+          hidden=${!store.replayTs}
+          onClick=${() => {
             stopPlay();
             store.replay(null);
-          }}>Live</button>
+          }}
+        >
+          Live
+        </button>
         <span class="tl-readout" aria-live="polite">
           ${readout}
         </span>
-        <button class="icon-btn tl-fold" type="button" aria-label=${folded ? 'Show the timeline' : 'Hide the timeline'} aria-expanded=${String(!folded)} onClick=${() => {
+        <button
+          class="icon-btn tl-fold"
+          type="button"
+          aria-label=${folded ? 'Show the timeline' : 'Hide the timeline'}
+          aria-expanded=${String(!folded)}
+          onClick=${() => {
             cacheKeyRef.current = '';
             store.setTimelineFolded(!folded);
-          }}>
+          }}
+        >
           <${Icon} name="chev" />
         </button>
       </div>
-      <div class="tl-body" ref=${bodyRef} hidden=${folded} onPointerMove=${(e) => {
+      <div
+        class="tl-body"
+        ref=${bodyRef}
+        hidden=${folded}
+        onPointerMove=${(e) => {
           const tip = e.target.closest?.('[data-tip]')?.getAttribute('data-tip') || '';
           if (tip !== readout) setReadout(tip);
-        }} onPointerLeave=${() => setReadout('')}>
-        <svg class="tl-svg" ref=${svgRef} onPointerDown=${(e) => {
+        }}
+        onPointerLeave=${() => setReadout('')}
+      >
+        <svg
+          class="tl-svg"
+          ref=${svgRef}
+          onPointerDown=${(e) => {
             if (!geomRef.current) return;
             stopPlay();
             draggingRef.current = true;
@@ -319,11 +366,15 @@ export function Timeline() {
               // Ignore capture error.
             }
             scrub(e);
-          }} onPointerMove=${(e) => draggingRef.current && scrub(e)} onPointerUp=${() => {
+          }}
+          onPointerMove=${(e) => draggingRef.current && scrub(e)}
+          onPointerUp=${() => {
             draggingRef.current = false;
-          }} onPointerCancel=${() => {
+          }}
+          onPointerCancel=${() => {
             draggingRef.current = false;
-          }} />
+          }}
+        />
       </div>
     </section>`
   );

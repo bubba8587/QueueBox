@@ -37,7 +37,15 @@ export function WorktreeBar() {
   return (
     html`<div class="wt-bar" id="wt-bar">
       <div class="wt-tabs" role="tablist" aria-label="Worktrees">
-        <button type="button" class="wt-tab all" data-wt="" aria-pressed=${String(!store.focusWt)} onClick=${() => store.focus(null)}>All</button>
+        <button
+          type="button"
+          class="wt-tab all"
+          data-wt=""
+          aria-pressed=${String(!store.focusWt)}
+          onClick=${() => store.focus(null)}
+        >
+          All
+        </button>
         ${snap.list.map((wt) => {
           const agents = wt.agents || [];
           const style = agents.length === 1 ? { '--ac': colorOf(st, agents[0]), '--aci': inkOf(st, agents[0]) } : undefined;
@@ -50,10 +58,22 @@ export function WorktreeBar() {
               : '';
           const label = worktreeLabel(st, wt);
           return (
-            html`<button key=${wt.name} type="button" class="wt-tab" data-wt=${wt.name} aria-pressed=${String(store.focusWt === wt.name)} style=${style} onClick=${() => store.focus(wt.name)}>
+            html`<button
+              key=${wt.name}
+              type="button"
+              class="wt-tab"
+              data-wt=${wt.name}
+              aria-pressed=${String(store.focusWt === wt.name)}
+              style=${style}
+              onClick=${() => store.focus(wt.name)}
+            >
               ${agents.length ? (
                 agents.slice(0, 3).map((a) => (
-                  html`<span key=${a} class="disc" style=${{ '--ac': colorOf(st, a), '--aci': inkOf(st, a) }}>
+                  html`<span
+                    key=${a}
+                    class="disc"
+                    style=${{ '--ac': colorOf(st, a), '--aci': inkOf(st, a) }}
+                  >
                     <${AgentFace} agent=${st.agents[a]} />
                   </span>`
                 ))
@@ -71,7 +91,9 @@ export function WorktreeBar() {
                 </span>`
               )}
               ${pos >= 0 && (
-                html`<span class="wt-q" title="Place in the merge queue">#${pos + 1}</span>`
+                html`<span class="wt-q" title="Place in the merge queue">
+                  #${pos + 1}
+                </span>`
               )}
             </button>`
           );
@@ -82,7 +104,12 @@ export function WorktreeBar() {
         const queued = m && m.entry.status === 'ready';
         return (
           html`<div class="wt-detail">
-            <code class="wt-path" data-copy-path title="Copy the path" onClick=${() => copyText(current.path, 'Copied the path.')}>
+            <code
+              class="wt-path"
+              data-copy-path
+              title="Copy the path"
+              onClick=${() => copyText(current.path, 'Copied the path.')}
+            >
               ${current.path}
             </code>
             <span class="wt-branch">
@@ -90,7 +117,9 @@ export function WorktreeBar() {
               ${current.branch || ''}
             </span>
             ${(current.add || current.del) ? (
-              html`<span class="num" title=${`Lines changed against ${snap.base}`}>+${current.add} −${current.del}</span>`
+              html`<span class="num" title=${`Lines changed against ${snap.base}`}>
+                +${current.add} −${current.del}
+              </span>`
             ) : null}
             ${current.lastCommit && (
               html`<span class="wt-last" title=${current.lastCommit.subject}>
@@ -105,27 +134,54 @@ export function WorktreeBar() {
                     <i class=${DOT[m.level]} />
                     ${m.verdict}
                   </span>
-                  <button class="btn" type="button" data-unready onClick=${() => store.act.mergeUnready(current.name)}>Unqueue</button>
+                  <button class="btn" type="button" data-unready onClick=${() => store.act.mergeUnready(current.name)}>
+                    Unqueue
+                  </button>
                 `
               ) : (
-                html`<button class="btn" type="button" data-ready onClick=${() => store.act.mergeReady(current)}>Queue Merge</button>`
+                html`<button class="btn" type="button" data-ready onClick=${() => store.act.mergeReady(current)}>
+                  Queue Merge
+                </button>`
               )
             )}
-            <button class="btn" type="button" data-start title="Start a Claude Code session here that takes the next queued work" onClick=${() => store.startAgent(current.name)}>Start an agent here</button>
-            <button class="btn" type="button" data-copy-cd onClick=${() => copyText(`cd "${current.path}"`, 'Copied the cd command.')}><${Icon} name="copy" />cd</button>
+            <button
+              class="btn"
+              type="button"
+              data-start
+              title="Start a Claude Code session here that takes the next queued work"
+              onClick=${() => store.startAgent(current.name)}
+            >
+              Start an agent here
+            </button>
+            <button
+              class="btn"
+              type="button"
+              data-copy-cd
+              onClick=${() => copyText(`cd "${current.path}"`, 'Copied the cd command.')}
+            >
+              <${Icon} name="copy" />
+              cd
+            </button>
             <span class="wt-open">
-              <${SelectWrap} id="wt-editor" aria-label="Editor" value=${activeEditor} onChange=${(e) => {
+              <${SelectWrap}
+                id="wt-editor"
+                aria-label="Editor"
+                value=${activeEditor}
+                onChange=${(e) => {
                   const val = e.currentTarget.value;
                   setEditor(val);
                   storageSet('queuebox.editor', val);
-                }}>
+                }}
+              >
                 ${Object.entries(EDITORS).map(([k, [label]]) => (
                   html`<option key=${k} value=${k}>
                     ${label}
                   </option>`
                 ))}
               <//>
-              <a class="btn" href=${`${EDITORS[activeEditor][1]}${encodeURI(current.path)}`}>Open</a>
+              <a class="btn" href=${`${EDITORS[activeEditor][1]}${encodeURI(current.path)}`}>
+                Open
+              </a>
             </span>
           </div>`
         );
@@ -193,15 +249,23 @@ export function MergeQueue() {
             const wtName = r.entry.worktree;
 
             return (
-              html`<li key=${wtName} class=${`mq-row lvl-${isReady ? r.level : 'done'}${store.focusWt === wtName ? ' focus' : ''}${overCls}`} data-mq=${wtName} draggable=${draggable || undefined} style=${style} onClick=${(e) => {
+              html`<li
+                key=${wtName}
+                class=${`mq-row lvl-${isReady ? r.level : 'done'}${store.focusWt === wtName ? ' focus' : ''}${overCls}`}
+                data-mq=${wtName}
+                draggable=${draggable || undefined}
+                style=${style}
+                onClick=${(e) => {
                   if (e.target.closest('button, .mq-grip')) return;
                   store.focus(wtName);
-                }} onDragStart=${(e) => {
+                }}
+                onDragStart=${(e) => {
                   if (!draggable) return;
                   draggingRef.current = wtName;
                   e.dataTransfer.effectAllowed = 'move';
                   e.dataTransfer.setData('text/plain', wtName);
-                }} onDragOver=${(e) => {
+                }}
+                onDragOver=${(e) => {
                   if (!draggingRef.current || !draggable) return;
                   e.preventDefault();
                   if (draggingRef.current === wtName) {
@@ -211,7 +275,8 @@ export function MergeQueue() {
                   const rect = e.currentTarget.getBoundingClientRect();
                   const pos = e.clientY > rect.top + rect.height / 2 ? 'bottom' : 'top';
                   setOver({ name: wtName, pos });
-                }} onDrop=${(e) => {
+                }}
+                onDrop=${(e) => {
                   if (!draggingRef.current || !draggable) return;
                   e.preventDefault();
                   const src = draggingRef.current;
@@ -221,12 +286,21 @@ export function MergeQueue() {
                   setOver(null);
                   draggingRef.current = null;
                   if (wtName !== src && to >= 0) store.act.mergeMove(src, to);
-                }} onDragEnd=${() => {
+                }}
+                onDragEnd=${() => {
                   draggingRef.current = null;
                   setOver(null);
-                }}>
+                }}
+              >
                 ${draggable ? (
-                  html`<button class="mq-grip" type="button" data-name=${wtName} aria-label=${`Reorder ${r.label}`} title="Drag, or use the arrow keys" onKeyDown=${(e) => onGripKeyDown(wtName, e)}>
+                  html`<button
+                    class="mq-grip"
+                    type="button"
+                    data-name=${wtName}
+                    aria-label=${`Reorder ${r.label}`}
+                    title="Drag, or use the arrow keys"
+                    onKeyDown=${(e) => onGripKeyDown(wtName, e)}
+                  >
                     <${Icon} name="grip" />
                   </button>`
                 ) : (
@@ -244,17 +318,31 @@ export function MergeQueue() {
                       <span>${r.verdict}</span>
                     `
                   ) : (
-                    html`<span>Merged <${Timer} at=${r.entry.landedAt} now=${now} /></span>`
+                    html`<span>
+                      Merged <${Timer} at=${r.entry.landedAt} now=${now} />
+                    </span>`
                   )}
                 </span>
                 ${!isReady || store.replayTs ? (
                   html`<span />`
                 ) : r.level === 'danger' ? (
-                  html`<button class="btn sm" type="button" data-mq-act="fix" onClick=${() => store.act.askFix(wtName)}>Ask To Fix</button>`
+                  html`<button class="btn sm" type="button" data-mq-act="fix" onClick=${() => store.act.askFix(wtName)}>
+                    Ask To Fix
+                  </button>`
                 ) : r.checks.some((c) => c.action === 'rebase') ? (
-                  html`<button class="btn sm" type="button" data-mq-act="rebase" onClick=${() => store.act.askRebase(wtName)}>Rebase</button>`
+                  html`<button class="btn sm" type="button" data-mq-act="rebase" onClick=${() => store.act.askRebase(wtName)}>
+                    Rebase
+                  </button>`
                 ) : i === 0 && r.level === 'ok' ? (
-                  html`<button class="btn sm confirm" type="button" data-mq-act="merge" title="Copy the merge command" onClick=${() => store.act.copyMerge(wtName)}>Merge</button>`
+                  html`<button
+                    class="btn sm confirm"
+                    type="button"
+                    data-mq-act="merge"
+                    title="Copy the merge command"
+                    onClick=${() => store.act.copyMerge(wtName)}
+                  >
+                    Merge
+                  </button>`
                 ) : (
                   html`<span />`
                 )}

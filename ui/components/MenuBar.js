@@ -94,7 +94,15 @@ export function MenuBar({ onOpenSettings, onOpenHelp }) {
     html`<nav class="menubar" id="menubar" aria-label="Menus" ref=${barRef} onKeyDown=${onKeyDown}>
       ${menus.map((m, i) => (
         html`<div class="menubar-item" key=${i}>
-          <button type="button" class=${`menubar-top${open === i ? ' open' : ''}`} data-i=${i} aria-haspopup="menu" aria-expanded=${String(open === i)} onClick=${() => setOpen(open === i ? null : i)} onPointerOver=${() => open !== null && open !== i && setOpen(i)}>
+          <button
+            type="button"
+            class=${`menubar-top${open === i ? ' open' : ''}`}
+            data-i=${i}
+            aria-haspopup="menu"
+            aria-expanded=${String(open === i)}
+            onClick=${() => setOpen(open === i ? null : i)}
+            onPointerOver=${() => open !== null && open !== i && setOpen(i)}
+          >
             ${m.label}
           </button>
           ${open === i && (
@@ -103,10 +111,17 @@ export function MenuBar({ onOpenSettings, onOpenHelp }) {
                 it.sep ? (
                   html`<div class="menubar-sep" key=${j} />`
                 ) : (
-                  html`<button type="button" role="menuitem" class="menubar-opt" data-j=${j} key=${j} onClick=${() => {
+                  html`<button
+                    type="button"
+                    role="menuitem"
+                    class="menubar-opt"
+                    data-j=${j}
+                    key=${j}
+                    onClick=${() => {
                       setOpen(null);
                       it.run();
-                    }}>
+                    }}
+                  >
                     <span class="menubar-check">${it.checked?.() ? '✓' : ''}</span>
                     <span class="menubar-label">${it.label}</span>
                     ${it.shortcut && html`<span class="menubar-key">${it.shortcut}</span>`}

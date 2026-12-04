@@ -971,8 +971,15 @@ export function MapCanvas({ onRegisterTileMenu }) {
     }
 
     return (
-      html`<section key=${d.id} class=${`district${d.up ? ' nested' : ''}${isCollapsed ? ' collapsed' : ''}`} data-district=${d.id} hidden=${isHidden}>
-        <div class="district-head" onContextMenu=${(e) => {
+      html`<section
+        key=${d.id}
+        class=${`district${d.up ? ' nested' : ''}${isCollapsed ? ' collapsed' : ''}`}
+        data-district=${d.id}
+        hidden=${isHidden}
+      >
+        <div
+          class="district-head"
+          onContextMenu=${(e) => {
             e.preventDefault();
             setMenu({
               x: e.clientX,
@@ -982,16 +989,32 @@ export function MapCanvas({ onRegisterTileMenu }) {
                 { label: isCollapsed ? 'Expand District' : 'Collapse District', run: () => toggleCollapse(d.id) },
               ],
             });
-          }}>
-          <span class="district-label" onPointerDown=${(e) => startDistrictDrag(d, e)}>
+          }}
+        >
+          <span
+            class="district-label"
+            onPointerDown=${(e) => startDistrictDrag(d, e)}
+          >
             ${d.name}
           </span>
-          <button class="icon-btn district-fold" type="button" aria-expanded=${String(!isCollapsed)} aria-label=${`${isCollapsed ? 'Expand' : 'Collapse'} ${d.name}`} title=${isCollapsed ? 'Expand' : 'Collapse to one card'} onClick=${() => toggleCollapse(d.id)}>
+          <button
+            class="icon-btn district-fold"
+            type="button"
+            aria-expanded=${String(!isCollapsed)}
+            aria-label=${`${isCollapsed ? 'Expand' : 'Collapse'} ${d.name}`}
+            title=${isCollapsed ? 'Expand' : 'Collapse to one card'}
+            onClick=${() => toggleCollapse(d.id)}
+          >
             <${Icon} name="chev" />
           </button>
         </div>
         ${isCollapsed && sum && (
-          html`<div class=${`dsum${sum.conflict ? ' conflict' : ''}${sum.selected ? ' selected' : ''}${!sum.any ? ' dim' : ''}${sum.match ? ' match' : ''}`} style=${{ '--lv': `${Math.round(sum.lv)}%`, '--lc': sum.lc || 'var(--surface)' }} title="Collapsed district" onClick=${() => toggleCollapse(d.id)}>
+          html`<div
+            class=${`dsum${sum.conflict ? ' conflict' : ''}${sum.selected ? ' selected' : ''}${!sum.any ? ' dim' : ''}${sum.match ? ' match' : ''}`}
+            style=${{ '--lv': `${Math.round(sum.lv)}%`, '--lc': sum.lc || 'var(--surface)' }}
+            title="Collapsed district"
+            onClick=${() => toggleCollapse(d.id)}
+          >
             <div class="tile-name">${d.name}</div>
             <div class="tile-badges">
               <span class="badge">${sum.n} blocks</span>
@@ -1081,19 +1104,49 @@ export function MapCanvas({ onRegisterTileMenu }) {
           <p>${idleCardInfo.words}</p>
           <div class="idle-acts">
             ${idleCardInfo.fresh && (
-              html`<button class="btn sm" type="button" onClick=${(e) => openHelp(document.querySelector('button[aria-label="Help"]') || e.currentTarget)}>Help</button>`
+              html`<button
+                class="btn sm"
+                type="button"
+                onClick=${(e) => openHelp(document.querySelector('button[aria-label="Help"]') || e.currentTarget)}
+              >
+                Help
+              </button>`
             )}
             ${(idleCardInfo.hasAgents || idleCardInfo.fresh) && (
-              html`<button class="btn sm" type="button" onClick=${() => store.openNewItem(document.getElementById('new-item'))}>New Item</button>`
+              html`<button
+                class="btn sm"
+                type="button"
+                onClick=${() => store.openNewItem(document.getElementById('new-item'))}
+              >
+                New Item
+              </button>`
             )}
-            <button class="btn sm confirm" type="button" title="Start a Claude Code session in the main checkout that takes the next queued work" onClick=${() => store.startAgent('')}>Start an Agent</button>
-            <button class="icon-btn" type="button" aria-label="Hide this" title="Hide" onClick=${() => store.hideIdleCard()}>
+            <button
+              class="btn sm confirm"
+              type="button"
+              title="Start a Claude Code session in the main checkout that takes the next queued work"
+              onClick=${() => store.startAgent('')}
+            >
+              Start an Agent
+            </button>
+            <button
+              class="icon-btn"
+              type="button"
+              aria-label="Hide this"
+              title="Hide"
+              onClick=${() => store.hideIdleCard()}
+            >
               <${Icon} name="close" />
             </button>
           </div>
         </div>`
       )}
-      <div class="map-mini" ref=${miniRef} hidden aria-hidden="true" onPointerDown=${(e) => {
+      <div
+        class="map-mini"
+        ref=${miniRef}
+        hidden
+        aria-hidden="true"
+        onPointerDown=${(e) => {
           if (e.button !== 0) return;
           e.preventDefault();
           const el = e.currentTarget;
@@ -1108,35 +1161,71 @@ export function MapCanvas({ onRegisterTileMenu }) {
           el.addEventListener('pointermove', onMove);
           el.addEventListener('pointerup', onUp);
           el.addEventListener('pointercancel', onUp);
-        }} />
+        }}
+      />
       <div class="map-ctrl">
-        <button class="icon-btn map-tidy" type="button" title="Tidy: pack the districts again (T)" aria-label="Tidy the map" onClick=${tidy}>
+        <button
+          class="icon-btn map-tidy"
+          type="button"
+          title="Tidy: pack the districts again (T)"
+          aria-label="Tidy the map"
+          onClick=${tidy}
+        >
           <${Icon} name="tidy" />
         </button>
-        <button class="icon-btn map-zoom" type="button" title="Zoom out" aria-label="Zoom out" onClick=${() => zoomBy(1 / ZOOM_STEP)}>
+        <button
+          class="icon-btn map-zoom"
+          type="button"
+          title="Zoom out"
+          aria-label="Zoom out"
+          onClick=${() => zoomBy(1 / ZOOM_STEP)}
+        >
           <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
           </svg>
         </button>
-        <button class="icon-btn map-zoom" type="button" title="Zoom in" aria-label="Zoom in" onClick=${() => zoomBy(ZOOM_STEP)}>
+        <button
+          class="icon-btn map-zoom"
+          type="button"
+          title="Zoom in"
+          aria-label="Zoom in"
+          onClick=${() => zoomBy(ZOOM_STEP)}
+        >
           <svg class="ic" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M3.5 8h9M8 3.5v9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
           </svg>
         </button>
-        <button class="icon-btn map-fit" type="button" title="Fit the map" aria-label="Fit the map" onClick=${home}>
+        <button
+          class="icon-btn map-fit"
+          type="button"
+          title="Fit the map"
+          aria-label="Fit the map"
+          onClick=${home}
+        >
           <${Icon} name="fit" />
         </button>
       </div>
       ${menu && (
-        html`<div ref=${menuRef} class="map-menu" role="menu" style=${{ position: 'fixed', left: `${Math.min(menu.x, innerWidth - 180)}px`, top: `${Math.min(menu.y, innerHeight - 200)}px`, zIndex: 70 }}>
+        html`<div
+          ref=${menuRef}
+          class="map-menu"
+          role="menu"
+          style=${{ position: 'fixed', left: `${Math.min(menu.x, innerWidth - 180)}px`, top: `${Math.min(menu.y, innerHeight - 200)}px`, zIndex: 70 }}
+        >
           ${menu.items.map((it, i) =>
             it.sep ? (
               html`<div class="menubar-sep" key=${i} />`
             ) : (
-              html`<button key=${i} type="button" role="menuitem" class="menubar-opt" onClick=${() => {
+              html`<button
+                key=${i}
+                type="button"
+                role="menuitem"
+                class="menubar-opt"
+                onClick=${() => {
                   closeMenu(false);
                   it.run();
-                }}>
+                }}
+              >
                 <span class="menubar-label">${it.label}</span>
               </button>`
             ),

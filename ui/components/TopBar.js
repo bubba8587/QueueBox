@@ -84,7 +84,12 @@ export function TopBar({ onOpenSettings, onOpenHelp }) {
   return (
     html`<header class="topbar" ref=${headerRef}>
       <div class="brand">
-        <span class="wordmark"><span class="mark" aria-hidden="true"><i>[</i>Q<i>]</i></span>QueueBox</span>
+        <span class="wordmark">
+          <span class="mark" aria-hidden="true">
+            <i>[</i>Q<i>]</i>
+          </span>
+          QueueBox
+        </span>
         <span class="board-name" id="board-name">
           ${store.bootError ? 'not connected' : store.board?.name || ''}
         </span>
@@ -100,19 +105,65 @@ export function TopBar({ onOpenSettings, onOpenHelp }) {
           ['heat', 'Heat'],
           ['changes', 'Changes'],
         ].map(([id, label]) => (
-          html`<button type="button" key=${id} data-lens=${id} aria-pressed=${String(store.lens === id)} onClick=${() => store.setLens(id)}>
+          html`<button
+            type="button"
+            key=${id}
+            data-lens=${id}
+            aria-pressed=${String(store.lens === id)}
+            onClick=${() => store.setLens(id)}
+          >
             ${label}
           </button>`
         ))}
       </div>
-      <button class="tool" id="active-only" type="button" aria-pressed=${String(!!store.activeOnly)} title="Hide blocks with nothing going on" onClick=${() => store.setActiveOnly(!store.activeOnly)}><span class="box" />Active</button>
-      <button class="tool" id="items-btn" type="button" aria-pressed=${String(store.listOpen && !store.selected)} title="Every open item on the board" onClick=${() => store.toggleList()}>Items</button>
-      <button class="tool" id="new-item" type="button" aria-haspopup="dialog" aria-expanded=${String(!!store.newItemAnchor)} title="File a bug or task (N)" onClick=${(e) => store.openNewItem(e.currentTarget)}>New Item</button>
+      <button
+        class="tool"
+        id="active-only"
+        type="button"
+        aria-pressed=${String(!!store.activeOnly)}
+        title="Hide blocks with nothing going on"
+        onClick=${() => store.setActiveOnly(!store.activeOnly)}
+      >
+        <span class="box" />
+        Active
+      </button>
+      <button
+        class="tool"
+        id="items-btn"
+        type="button"
+        aria-pressed=${String(store.listOpen && !store.selected)}
+        title="Every open item on the board"
+        onClick=${() => store.toggleList()}
+      >
+        Items
+      </button>
+      <button
+        class="tool"
+        id="new-item"
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded=${String(!!store.newItemAnchor)}
+        title="File a bug or task (N)"
+        onClick=${(e) => store.openNewItem(e.currentTarget)}
+      >
+        New Item
+      </button>
       <label class="search">
         <span id="search-ic">
           <${Icon} name="search" />
         </span>
-        <input ref=${searchRef} id="search" type="search" placeholder="Search" aria-label="Find a block or a file path" autocomplete="off" spellcheck=${false} value=${store.searchText} onInput=${(e) => store.setSearch(e.currentTarget.value)} onKeyDown=${onSearchKeyDown} />
+        <input
+          ref=${searchRef}
+          id="search"
+          type="search"
+          placeholder="Search"
+          aria-label="Find a block or a file path"
+          autocomplete="off"
+          spellcheck=${false}
+          value=${store.searchText}
+          onInput=${(e) => store.setSearch(e.currentTarget.value)}
+          onKeyDown=${onSearchKeyDown}
+        />
         <kbd>/</kbd>
       </label>
       <div id="app-tools" ref=${toolsMountRef} />

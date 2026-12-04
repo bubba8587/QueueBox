@@ -134,17 +134,59 @@ export function Inspector() {
 
   return (
     html`
-      <aside class=${`inspector${shown ? ' open' : ''}`} id="inspector" aria-label=${id ? 'Block' : 'Items'} aria-hidden=${String(!shown)}>
+      <aside
+        class=${`inspector${shown ? ' open' : ''}`}
+        id="inspector"
+        aria-label=${id ? 'Block' : 'Items'}
+        aria-hidden=${String(!shown)}
+      >
         ${st && id ? (
-          html`<${BlockDetails} id=${id} st=${st} now=${now} activeAgents=${activeAgents} kindFilter=${kindFilter} setKindFilter=${setKindFilter} query=${query} setQuery=${setQuery} sortBy=${sortBy} setSortBy=${setSortBy} itemLimit=${itemLimit} setItemLimit=${setItemLimit} doneOpen=${doneOpen} setDoneOpen=${setDoneOpen} doneLimit=${doneLimit} setDoneLimit=${setDoneLimit} openItemId=${openItemId} setOpenItemId=${setOpenItemId} queueDest=${queueDest} setQueueDest=${setQueueDest} addKind=${addKind} setAddKind=${setAddKind} addTitle=${addTitle} setAddTitle=${setAddTitle} />`
+          html`<${BlockDetails}
+            id=${id}
+            st=${st}
+            now=${now}
+            activeAgents=${activeAgents}
+            kindFilter=${kindFilter}
+            setKindFilter=${setKindFilter}
+            query=${query}
+            setQuery=${setQuery}
+            sortBy=${sortBy}
+            setSortBy=${setSortBy}
+            itemLimit=${itemLimit}
+            setItemLimit=${setItemLimit}
+            doneOpen=${doneOpen}
+            setDoneOpen=${setDoneOpen}
+            doneLimit=${doneLimit}
+            setDoneLimit=${setDoneLimit}
+            openItemId=${openItemId}
+            setOpenItemId=${setOpenItemId}
+            queueDest=${queueDest}
+            setQueueDest=${setQueueDest}
+            addKind=${addKind}
+            setAddKind=${setAddKind}
+            addTitle=${addTitle}
+            setAddTitle=${setAddTitle}
+          />`
         ) : st && listOpen ? (
-          html`<${AllItemsView} st=${st} now=${now} allKind=${allKind} setAllKind=${setAllKind} allOpen=${allOpen} setAllOpen=${setAllOpen} seenAt=${seenAt} />`
+          html`<${AllItemsView}
+            st=${st}
+            now=${now}
+            allKind=${allKind}
+            setAllKind=${setAllKind}
+            allOpen=${allOpen}
+            setAllOpen=${setAllOpen}
+            seenAt=${seenAt}
+          />`
         ) : null}
       </aside>
-      <div class=${`scrim${shown ? ' on' : ''}`} id="scrim" onClick=${() => {
+      <div
+        class=${`scrim${shown ? ' on' : ''}`}
+        id="scrim"
+        onClick=${() => {
           if (store.selected) store.select(null);
           else store.closeList();
-        }} />
+        }}
+      />
     `
   );
 }
@@ -249,11 +291,18 @@ function BlockDetails({
         </div>
         <div class="in-state">
           ${b.holder ? (
-            html`<span class="holder" style=${{ '--hc': colorOf(st, b.holder), '--hci': inkOf(st, b.holder) }}><span class="dot">
+            html`<span class="holder" style=${{ '--hc': colorOf(st, b.holder), '--hci': inkOf(st, b.holder) }}>
+              <span class="dot">
                 <${AgentFace} agent=${st.agents[b.holder]} />
-              </span>${agentName(st, b.holder)} <${Timer} at=${b.since} now=${now} /></span>`
+              </span>
+              ${agentName(st, b.holder)} <${Timer} at=${b.since} now=${now} />
+            </span>`
           ) : b.queued ? (
-            html`<span class="holder">Up next${b.queued.items?.length ? `, ${b.queued.items.length} ${b.queued.items.length === 1 ? 'item' : 'items'}` : ''}${' '}<${Timer} at=${b.queued.ts} now=${now} /></span>`
+            html`<span class="holder">
+              Up next
+              ${b.queued.items?.length ? `, ${b.queued.items.length} ${b.queued.items.length === 1 ? 'item' : 'items'}` : ''}${' '}
+              <${Timer} at=${b.queued.ts} now=${now} />
+            </span>`
           ) : null}
           ${b.frozen && html`<span class="badge">Frozen</span>`}
           ${b.test && (
@@ -269,7 +318,9 @@ function BlockDetails({
         )}
         ${wtEntry?.conflict && html`<p class="in-intent">Conflicts with base (${wtEntry.conflict})</p>`}
         ${wtEntry?.clashes?.length > 0 && (
-          html`<p class="in-intent">Clashes: ${wtEntry.clashes.map((c) => `${c.a} vs ${c.b}`).join('; ')}</p>`
+          html`<p class="in-intent">
+            Clashes: ${wtEntry.clashes.map((c) => `${c.a} vs ${c.b}`).join('; ')}
+          </p>`
         )}
         ${watchers.length > 0 && (
           html`<p class="in-intent">Watched by ${watchers.map((w) => agentName(st, w)).join(', ')}</p>`
@@ -279,23 +330,42 @@ function BlockDetails({
         )}
         ${id !== UNMAPPED && (
           html`<div class="in-actions">
-            <${SelectWrap} id="queue-dest" aria-label="Destination" disabled=${replay} value=${queueDest} onChange=${(e) => setQueueDest(e.currentTarget.value)}>
+            <${SelectWrap}
+              id="queue-dest"
+              aria-label="Destination"
+              disabled=${replay}
+              value=${queueDest}
+              onChange=${(e) => setQueueDest(e.currentTarget.value)}
+            >
               <option value="queue">General Queue</option>
               ${activeAgents
                 .filter((a) => a.id !== b.holder)
                 .map((a) => (
-                  html`<option key=${a.id} value=${a.id}>${a.name}, ${presence(st, a.id, now)}</option>`
+                  html`<option key=${a.id} value=${a.id}>
+                    ${a.name}, ${presence(st, a.id, now)}
+                  </option>`
                 ))}
               ${b.holder !== HUMAN && html`<option value=${HUMAN}>Keep Agents Out</option>`}
             <//>
-            <button class="btn sm" type="button" disabled=${replay} onClick=${onQueueGo}>Queue</button>
+            <button class="btn sm" type="button" disabled=${replay} onClick=${onQueueGo}>
+              Queue
+            </button>
             ${b.holder && (
-              html`<button class="btn sm" type="button" disabled=${replay} onClick=${() => store.act.release(id)}>Release</button>`
+              html`<button class="btn sm" type="button" disabled=${replay} onClick=${() => store.act.release(id)}>
+                Release
+              </button>`
             )}
             ${b.queued && (
-              html`<button class="btn sm" type="button" disabled=${replay} onClick=${() => store.act.unqueue(id)}>Unqueue</button>`
+              html`<button class="btn sm" type="button" disabled=${replay} onClick=${() => store.act.unqueue(id)}>
+                Unqueue
+              </button>`
             )}
-            <button class="btn sm" type="button" disabled=${replay} onClick=${() => store.act.freeze(id, !b.frozen)}>
+            <button
+              class="btn sm"
+              type="button"
+              disabled=${replay}
+              onClick=${() => store.act.freeze(id, !b.frozen)}
+            >
               ${b.frozen ? 'Unfreeze' : 'Freeze'}
             </button>
           </div>`
@@ -303,11 +373,19 @@ function BlockDetails({
       </div>
       <div class="in-body">
         <div class="in-sec">
-          <h3>Items <span class="num">${openItems.length}</span></h3>
+          <h3>
+            Items <span class="num">${openItems.length}</span>
+          </h3>
           ${kindsPresent.length > 1 && (
             html`<div class="chips" role="group" aria-label="Filter by kind">
               ${['all', ...kindsPresent].map((k) => (
-                html`<button key=${k} type="button" class=${`chip${kindFilter === k ? ' on' : ''}`} aria-pressed=${String(kindFilter === k)} onClick=${() => setKindFilter(k)}>
+                html`<button
+                  key=${k}
+                  type="button"
+                  class=${`chip${kindFilter === k ? ' on' : ''}`}
+                  aria-pressed=${String(kindFilter === k)}
+                  onClick=${() => setKindFilter(k)}
+                >
                   ${KIND_LABEL[k] || k}
                 </button>`
               ))}
@@ -315,8 +393,21 @@ function BlockDetails({
           )}
           ${openItems.length + doneItems.length > 12 && (
             html`<div class="in-find">
-              <input type="search" class="field" data-f="q" placeholder="Filter items" aria-label="Filter items" value=${query} onInput=${(e) => setQuery(e.currentTarget.value)} />
-              <${SelectWrap} data-f="sort" aria-label="Sort items" value=${sortBy} onChange=${(e) => setSortBy(e.currentTarget.value)}>
+              <input
+                type="search"
+                class="field"
+                data-f="q"
+                placeholder="Filter items"
+                aria-label="Filter items"
+                value=${query}
+                onInput=${(e) => setQuery(e.currentTarget.value)}
+              />
+              <${SelectWrap}
+                data-f="sort"
+                aria-label="Sort items"
+                value=${sortBy}
+                onChange=${(e) => setSortBy(e.currentTarget.value)}
+              >
                 <option value="kind">By kind</option>
                 <option value="queue">Queued first</option>
                 <option value="newest">Newest</option>
@@ -326,20 +417,41 @@ function BlockDetails({
           )}
           <ul class="items">
             ${shownOpen.map((it) => (
-              html`<${InspectorItemRow} key=${it.id} it=${it} st=${st} open=${openItemId === it.id} onToggle=${() => setOpenItemId(openItemId === it.id ? null : it.id)} activeAgents=${activeAgents} replay=${replay} />`
+              html`<${InspectorItemRow}
+                key=${it.id}
+                it=${it}
+                st=${st}
+                open=${openItemId === it.id}
+                onToggle=${() => setOpenItemId(openItemId === it.id ? null : it.id)}
+                activeAgents=${activeAgents}
+                replay=${replay}
+              />`
             ))}
           </ul>
           ${(filteredOpen.length > itemLimit || qLower) && (
             html`<div class="in-more">
-              <span>Showing ${shownOpen.length.toLocaleString()} of ${filteredOpen.length.toLocaleString()}</span>
+              <span>
+                Showing ${shownOpen.length.toLocaleString()} of ${filteredOpen.length.toLocaleString()}
+              </span>
               ${filteredOpen.length > shownOpen.length && (
-                html`<button class="btn sm" type="button" onClick=${() => setItemLimit((n) => n + 100)}>Show More</button>`
+                html`<button
+                  class="btn sm"
+                  type="button"
+                  onClick=${() => setItemLimit((n) => n + 100)}
+                >
+                  Show More
+                </button>`
               )}
             </div>`
           )}
           ${doneItems.length > 0 && (
             html`<div class="in-done">
-              <button type="button" class="in-done-head" aria-expanded=${String(doneOpen)} onClick=${() => setDoneOpen(!doneOpen)}>
+              <button
+                type="button"
+                class="in-done-head"
+                aria-expanded=${String(doneOpen)}
+                onClick=${() => setDoneOpen(!doneOpen)}
+              >
                 <${Icon} name="chev" />
                 <span>Done</span>
                 <span class="num">
@@ -350,13 +462,29 @@ function BlockDetails({
                 html`
                   <ul class="items">
                     ${shownDone.map((it) => (
-                      html`<${InspectorItemRow} key=${it.id} it=${it} st=${st} open=${openItemId === it.id} onToggle=${() => setOpenItemId(openItemId === it.id ? null : it.id)} activeAgents=${activeAgents} replay=${replay} />`
+                      html`<${InspectorItemRow}
+                        key=${it.id}
+                        it=${it}
+                        st=${st}
+                        open=${openItemId === it.id}
+                        onToggle=${() => setOpenItemId(openItemId === it.id ? null : it.id)}
+                        activeAgents=${activeAgents}
+                        replay=${replay}
+                      />`
                     ))}
                   </ul>
                   ${filteredDone.length > shownDone.length && (
                     html`<div class="in-more">
-                      <span>Showing ${shownDone.length.toLocaleString()} of ${filteredDone.length.toLocaleString()}</span>
-                      <button class="btn sm" type="button" onClick=${() => setDoneLimit((n) => n + 100)}>Show More</button>
+                      <span>
+                        Showing ${shownDone.length.toLocaleString()} of ${filteredDone.length.toLocaleString()}
+                      </span>
+                      <button
+                        class="btn sm"
+                        type="button"
+                        onClick=${() => setDoneLimit((n) => n + 100)}
+                      >
+                        Show More
+                      </button>
                     </div>`
                   )}
                 `
@@ -366,14 +494,21 @@ function BlockDetails({
         </div>
         ${chg && (
           html`<div class="in-sec in-changes">
-            <h3>Changes${' '}<span class="num">+${chg.add} −${chg.del}</span></h3>
+            <h3>
+              Changes${' '}
+              <span class="num">
+                +${chg.add} −${chg.del}
+              </span>
+            </h3>
             ${chg.agents.map((a, idx) => (
               html`<div key=${a.agent || idx}>
                 <div class="chg-who" style=${{ '--sc': a.agent ? colorOf(st, a.agent) : 'var(--text-dim)' }}>
                   <i class=${`chg-dot ${a.stage}`} />
                   <span>${a.agent ? agentName(st, a.agent) : a.worktree}</span>
                   <span class="num">${STAGE_WORD[a.stage] || a.stage}</span>
-                  <span class="num">+${a.add} −${a.del}</span>
+                  <span class="num">
+                    +${a.add} −${a.del}
+                  </span>
                 </div>
                 <ul class="chg-files">
                   ${(a.files || []).map((f) => {
@@ -392,19 +527,37 @@ function BlockDetails({
         )}
         ${!replay && (
           html`<div class="in-sec">
-            <form class="add-item" onSubmit=${async (e) => {
+            <form
+              class="add-item"
+              onSubmit=${async (e) => {
                 e.preventDefault();
                 const title = addTitle.trim();
                 if (!title) return;
                 const ok = await store.act.addItem({ kind: addKind, title, block: id });
                 if (ok) setAddTitle('');
-              }}>
-              <${SelectWrap} id="add-kind" aria-label="Kind" value=${addKind} onChange=${(e) => setAddKind(e.currentTarget.value)}>
+              }}
+            >
+              <${SelectWrap}
+                id="add-kind"
+                aria-label="Kind"
+                value=${addKind}
+                onChange=${(e) => setAddKind(e.currentTarget.value)}
+              >
                 <option value="bug">Bug</option>
                 <option value="task">Task</option>
               <//>
-              <input id="add-title" class="field" type="text" placeholder="Add a bug or task" aria-label="Item title" value=${addTitle} onInput=${(e) => setAddTitle(e.currentTarget.value)} />
-              <button class="btn sm" type="submit" disabled=${!addTitle.trim()}>Add</button>
+              <input
+                id="add-title"
+                class="field"
+                type="text"
+                placeholder="Add a bug or task"
+                aria-label="Item title"
+                value=${addTitle}
+                onInput=${(e) => setAddTitle(e.currentTarget.value)}
+              />
+              <button class="btn sm" type="submit" disabled=${!addTitle.trim()}>
+                Add
+              </button>
             </form>
           </div>`
         )}
@@ -418,7 +571,9 @@ function BlockDetails({
                     html`<li key=${i}>
                       <time>${clock(t.ts)}</time>
                       <i style=${{ '--fc': colorOf(st, t.agent) }} />
-                      <span class="t">${agentName(st, t.agent)}, ${shortPath(t.file)}</span>
+                      <span class="t">
+                        ${agentName(st, t.agent)}, ${shortPath(t.file)}
+                      </span>
                     </li>`
                   ))}
                 </ul>
@@ -432,7 +587,10 @@ function BlockDetails({
                     html`<li key=${i}>
                       <time>${clock(x.from)}</time>
                       <i style=${{ '--fc': colorOf(st, x.agent) }} />
-                      <span class="t">${agentName(st, x.agent)}, ${dur(x.to - x.from)}, ${x.outcome}${x.intent ? `: ${x.intent}` : ''}</span>
+                      <span class="t">
+                        ${agentName(st, x.agent)}, ${dur(x.to - x.from)}, ${x.outcome}
+                        ${x.intent ? `: ${x.intent}` : ''}
+                      </span>
                     </li>`
                   ))}
                 </ul>
@@ -481,20 +639,35 @@ function InspectorItemRow({ it, st, open, onToggle, activeAgents, replay }) {
   const targetAgent = lookAgent || activeAgents[0]?.id || '';
 
   return (
-    html`<li class=${`item k-${it.kind} s-${it.status}${it.queued ? ' queued' : ''}${open ? ' open' : ''}`} data-drag-item=${!isClosed ? it.id : undefined}>
+    html`<li
+      class=${`item k-${it.kind} s-${it.status}${it.queued ? ' queued' : ''}${open ? ' open' : ''}`}
+      data-drag-item=${!isClosed ? it.id : undefined}
+    >
       <div class="it-row">
         <span class="it-ic">
           <${Icon} name=${it.kind} />
         </span>
-        <span class="it-title" title=${it.title}><span class="it-id">${it.id}</span> ${it.title}</span>
+        <span class="it-title" title=${it.title}>
+          <span class="it-id">${it.id}</span> ${it.title}
+        </span>
         ${canQueue ? (
-          html`<button type="button" class="btn sm" aria-pressed=${String(!!it.queued)} onClick=${() => (it.queued ? store.act.unqueueItem(it) : store.act.queueItem(it))}>
+          html`<button
+            type="button"
+            class="btn sm"
+            aria-pressed=${String(!!it.queued)}
+            onClick=${() => (it.queued ? store.act.unqueueItem(it) : store.act.queueItem(it))}
+          >
             ${it.queued ? 'Unqueue' : 'Queue'}
           </button>`
         ) : (
           html`<span class="it-status">${it.status}</span>`
         )}
-        <button type="button" class="it-more" aria-expanded=${String(open)} onClick=${onToggle}>
+        <button
+          type="button"
+          class="it-more"
+          aria-expanded=${String(open)}
+          onClick=${onToggle}
+        >
           ${open ? 'Less' : 'More'}
         </button>
       </div>
@@ -512,40 +685,74 @@ function InspectorItemRow({ it, st, open, onToggle, activeAgents, replay }) {
           </p>
           ${!isClosed && !replay && activeAgents.length > 0 && (
             html`<div class="it-look">
-              <${SelectWrap} aria-label="Agent to look into this" value=${targetAgent} onChange=${(e) => setLookAgent(e.currentTarget.value)}>
+              <${SelectWrap}
+                aria-label="Agent to look into this"
+                value=${targetAgent}
+                onChange=${(e) => setLookAgent(e.currentTarget.value)}
+              >
                 ${activeAgents.map((a) => (
                   html`<option key=${a.id} value=${a.id}>
                     ${a.name}
                   </option>`
                 ))}
               <//>
-              <button type="button" class="btn sm" onClick=${() => {
+              <button
+                type="button"
+                class="btn sm"
+                onClick=${() => {
                   if (!targetAgent) return;
                   store.act.message(
                     targetAgent,
                     `Look into ${it.id} (${it.title})${it.block ? ` in ${store.nameOf(it.block)} (${it.block})` : ''} — read-only investigation, report what you find without editing.`,
                   );
-                }}>Look Into</button>
+                }}
+              >
+                Look Into
+              </button>
             </div>`
           )}
           ${!replay && (
             html`<div class="it-acts">
               ${!isClosed ? (
                 html`
-                  <button type="button" class="btn sm" onClick=${() => store.act.updateItem(it.id, { status: 'done' }, `Marked ${it.id} done.`)}>Done</button>
-                  <button type="button" class="btn sm" onClick=${() => store.act.updateItem(it.id, { status: 'wontfix' }, `Marked ${it.id} won't fix.`)}>Won't Fix</button>
+                  <button
+                    type="button"
+                    class="btn sm"
+                    onClick=${() => store.act.updateItem(it.id, { status: 'done' }, `Marked ${it.id} done.`)}
+                  >
+                    Done
+                  </button>
+                  <button
+                    type="button"
+                    class="btn sm"
+                    onClick=${() => store.act.updateItem(it.id, { status: 'wontfix' }, `Marked ${it.id} won't fix.`)}
+                  >
+                    Won't Fix
+                  </button>
                 `
               ) : (
-                html`<button type="button" class="btn sm" onClick=${() => store.act.updateItem(it.id, { status: 'open' }, `Reopened ${it.id}.`)}>Reopen</button>`
+                html`<button
+                  type="button"
+                  class="btn sm"
+                  onClick=${() => store.act.updateItem(it.id, { status: 'open' }, `Reopened ${it.id}.`)}
+                >
+                  Reopen
+                </button>`
               )}
-              <button type="button" class="btn sm danger" onClick=${(e) =>
+              <button
+                type="button"
+                class="btn sm danger"
+                onClick=${(e) =>
                   store.openPopover({
                     key: `del:${it.id}`,
                     anchor: e.currentTarget,
                     title: `Delete ${it.id}?`,
                     body: `Remove "${it.title}" from the board?`,
                     actions: [{ label: 'Delete', cls: 'danger', run: () => store.act.deleteItem(it.id) }],
-                  })}>Delete</button>
+                  })}
+              >
+                Delete
+              </button>
             </div>`
           )}
         </div>`
@@ -587,13 +794,25 @@ function AllItemsView({ st, allKind, setAllKind, allOpen, setAllOpen, seenAt }) 
         ${kinds.length >= 2 && (
           html`<div class="chips" role="group" aria-label="Filter by kind">
             ${['all', ...kinds].map((k) => (
-              html`<button key=${k} type="button" class=${`chip${allKind === k ? ' on' : ''}`} aria-pressed=${String(allKind === k)} onClick=${() => setAllKind(k)}>
+              html`<button
+                key=${k}
+                type="button"
+                class=${`chip${allKind === k ? ' on' : ''}`}
+                aria-pressed=${String(allKind === k)}
+                onClick=${() => setAllKind(k)}
+              >
                 ${KIND_LABEL[k] || k}
               </button>`
             ))}
           </div>`
         )}
-        <button class="btn sm" type="button" onClick=${(e) => store.openNewItem(e.currentTarget)}>New Item</button>
+        <button
+          class="btn sm"
+          type="button"
+          onClick=${(e) => store.openNewItem(e.currentTarget)}
+        >
+          New Item
+        </button>
       </div>
       <ul class="items">
         ${shown.map((it) => {
@@ -601,18 +820,33 @@ function AllItemsView({ st, allKind, setAllKind, allOpen, setAllOpen, seenAt }) 
           const fresh = seenAt > 0 && (it.createdAt || 0) > seenAt;
           const bName = it.block ? blockMeta(st, it.block)?.name || it.block : '';
           return (
-            html`<li key=${it.id} class=${`item wide k-${it.kind} s-${it.status}${it.queued ? ' queued' : ''}${expanded ? ' open' : ''}${fresh ? ' fresh' : ''}`} data-drag-item=${it.id}>
+            html`<li
+              key=${it.id}
+              class=${`item wide k-${it.kind} s-${it.status}${it.queued ? ' queued' : ''}${expanded ? ' open' : ''}${fresh ? ' fresh' : ''}`}
+              data-drag-item=${it.id}
+            >
               <div class="it-row">
                 <span class="it-ic">
                   <${Icon} name=${it.kind} />
                 </span>
-                <span class="it-title" title=${it.title}><span class="it-id">${it.id}</span> ${it.title}</span>
+                <span class="it-title" title=${it.title}>
+                  <span class="it-id">${it.id}</span> ${it.title}
+                </span>
                 ${bName && (
-                  html`<button type="button" class="q-block" onClick=${() => store.select(it.block)}>
+                  html`<button
+                    type="button"
+                    class="q-block"
+                    onClick=${() => store.select(it.block)}
+                  >
                     ${bName}
                   </button>`
                 )}
-                <button type="button" class="it-more" aria-expanded=${String(expanded)} onClick=${() => toggleItem(it.id)}>
+                <button
+                  type="button"
+                  class="it-more"
+                  aria-expanded=${String(expanded)}
+                  onClick=${() => toggleItem(it.id)}
+                >
                   ${expanded ? 'Less' : 'More'}
                 </button>
               </div>
