@@ -6,7 +6,7 @@
 // (`claude attach <id>` opens it in a terminal, `claude agents` lists it), and `claude agents --json` lists every
 // running session with its pid, folder, session id and idle or busy.
 
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -14,7 +14,7 @@ import path from 'node:path';
 import { isIdleFree, presence, blockMeta, queuePlan } from './model.js';
 import { sessionAgentId as sessionAgentIdOf } from './identity.js';
 
-export const WAKEABLE_KINDS = new Set(['background', 'pty', 'inbox', 'codex', 'opencode']);
+export const WAKEABLE_KINDS = new Set(['background', 'pty', 'inbox', 'codex', 'opencode', 'antigravity']);
 
 // An executable on PATH, or null.
 export function findBin(name, env = process.env) {
@@ -295,8 +295,28 @@ export async function postToOpencode(sessionId, text, { service = readOpencodeSe
   if (!res.ok) throw new Error(`OpenCode returned ${res.status}: ${(await res.text()).slice(0, 200)}`);
 }
 
-// Direct-delivery sessions for active agents on the board: Claude inbox sockets, Codex threads, and OpenCode sessions.
-export function harnessSessions(state, { claudeProcs = readClaudeProcesses(), opencodeSvc = readOpencodeService(), codexBin = findBin('codex'), exists = fs.existsSync, root = '' } = {}) {
+// Deliver a prompt to an Antigravity CLI (`agy`) conversation via `agy --conversation <id> -p <text>`.
+// Spawns detached so the server wake loop does not block for the full turn.
+export function postToAntigravity(conversationId, text, { agy = findBin('agy'), cwd = process.cwd() } = {}) {
+  if (!agy) return Promise.reject(new Error('Antigravity CLI (`agy`) isn\'t on the server\'s PATH.'));
+  if (!SAFE_HARNESS_ID.test(String(conversationId || ''))) return Promise.reject(new Error('Invalid Antigravity conversation identifier.'));
+  return new Promise((resolve, reject) => {
+    const child = spawn(agy, ['--conversation', String(conversationId), '-p', String(text)], {
+      cwd,
+      detached: true,
+      stdio: 'ignore',
+    });
+    child.once('error', (err) => reject(new Error(`\`agy --conversation\` failed: ${err.message}`)));
+    child.once('spawn', () => {
+      child.unref();
+      resolve();
+    });
+  });
+}
+
+// Direct-delivery sessions for active agents on the board: Claude inbox sockets, Codex threads, OpenCode sessions,
+// and Antigravity CLI conversations.
+export function harnessSessions(state, { claudeProcs = readClaudeProcesses(), opencodeSvc = readOpencodeService(), codexBin = findBin('codex'), agyBin = findBin('agy'), exists = fs.existsSync, root = '' } = {}) {
   const byClaudeAgent = new Map();
   for (const p of claudeProcs) {
     if (p.socket && exists(p.socket)) byClaudeAgent.set(sessionAgentIdOf(p.sessionId), p);
@@ -350,6 +370,16 @@ export function harnessSessions(state, { claudeProcs = readClaudeProcesses(), op
         id: `opencode:${a.id}`,
         cwd: a.worktree || root,
       });
+    } else if (addr.harness === 'antigravity' && addr.id && agyBin) {
+      out.push({
+        kind: 'antigravity',
+        harness: 'antigravity',
+        status: 'idle',
+        agent: a.id,
+        conversationId: addr.id,
+        id: `agy:${a.id}`,
+        cwd: a.worktree || root,
+      });
     }
   }
   return out;
@@ -366,6 +396,8 @@ export function deliverWake(session, prompt, opts = {}) {
       return postToCodex(session.thread, prompt, opts);
     case 'opencode':
       return postToOpencode(session.sessionId, prompt, opts);
+    case 'antigravity':
+      return postToAntigravity(session.conversationId, prompt, { cwd: session.cwd, ...opts });
     case 'background':
       return wakeSession(session, prompt, opts);
     default:

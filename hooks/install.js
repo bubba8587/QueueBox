@@ -197,3 +197,85 @@ export function installCodexHooks(root, action = 'print') {
     action,
   });
 }
+
+const ANTIGRAVITY_SCRIPT = path.join(HERE, 'antigravity.js');
+const ANTIGRAVITY_PRE_MATCHER = 'write_file|edit_file|read_file|run_command|search_web|invoke_subagent';
+const ANTIGRAVITY_POST_MATCHER = 'write_file|edit_file|run_command';
+const ANTIGRAVITY_MATCH = makeMatcher(ANTIGRAVITY_SCRIPT, /(blockmap|queuebox)\/hooks\/antigravity\.js/i);
+
+export function antigravityHookConfig(scriptPath = ANTIGRAVITY_SCRIPT) {
+  const command = `node ${shellQuote(scriptPath.split(path.sep).join('/'))}`;
+  const handler = { type: 'command', command, timeout: 10 };
+  return {
+    queuebox: {
+      SessionStart: [handler],
+      PreInvocation: [handler],
+      PreToolUse: [{ matcher: ANTIGRAVITY_PRE_MATCHER, hooks: [handler] }],
+      PostToolUse: [{ matcher: ANTIGRAVITY_POST_MATCHER, hooks: [handler] }],
+      Stop: [handler],
+    },
+  };
+}
+
+export function antigravityHooksInstalled(root) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(root, '.agents', 'hooks.json'), 'utf8'));
+    const qb = raw?.queuebox;
+    if (!qb || typeof qb !== 'object' || qb.enabled === false) return false;
+    const hasFlat = (arr) => Array.isArray(arr) && arr.some(ANTIGRAVITY_MATCH.isOurHook);
+    const hasMatched = (arr) => Array.isArray(arr) && arr.some(ANTIGRAVITY_MATCH.ours);
+    return hasFlat(qb.SessionStart) && hasFlat(qb.PreInvocation) && hasMatched(qb.PreToolUse) && hasMatched(qb.PostToolUse) && hasFlat(qb.Stop);
+  } catch {
+    return false;
+  }
+}
+
+export function installAntigravityHooks(root, action = 'print') {
+  const file = path.join(root, '.agents', 'hooks.json');
+  const rel = path.relative(root, file);
+  const config = antigravityHookConfig();
+  if (action === 'print') {
+    return { message: `Add this to ${rel} (or run \`qb hooks install --harness antigravity\`):\n${JSON.stringify(config, null, 2)}`, config };
+  }
+  if (action !== 'install' && action !== 'uninstall') {
+    throw new Error(`Unknown hook action: ${action}`);
+  }
+  let settings = {};
+  try {
+    const raw = fs.readFileSync(file, 'utf8');
+    settings = JSON.parse(raw);
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+      throw new Error(`${rel} must contain a JSON object.`);
+    }
+  } catch (err) {
+    if (err.code === 'ENOENT') {
+      if (action === 'uninstall') {
+        return { message: `No ${rel} found; nothing to remove.`, file };
+      }
+    } else {
+      throw new Error(`Could not read ${rel}: ${err.message}. Fix the file before running \`qb hooks ${action} --harness antigravity\`.`);
+    }
+  }
+  if (action === 'install') settings.queuebox = config.queuebox;
+  else delete settings.queuebox;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(tmp, `${JSON.stringify(settings, null, 2)}\n`);
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      // Best-effort cleanup.
+    }
+    throw err;
+  }
+  return {
+    message:
+      action === 'install'
+        ? `Installed the QueueBox hooks in ${rel}. New Antigravity (App, CLI, IDE) sessions here join the board; \`QUEUEBOX=off\` turns them off for one session, \`qb hooks uninstall --harness antigravity\` for good.`
+        : `Removed the QueueBox hooks from ${rel}.`,
+    file,
+  };
+}

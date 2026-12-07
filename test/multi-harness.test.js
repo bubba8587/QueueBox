@@ -12,6 +12,7 @@ import {
   postToClaude,
   postToCodex,
   postToOpencode,
+  postToAntigravity,
   readClaudeProcesses,
   readOpencodeService,
   harnessSessions,
@@ -22,17 +23,19 @@ import {
 import {
   codexAgentId,
   opencodeAgentId,
+  antigravityAgentId,
   currentHarnessAddr,
   agentKind,
 } from '../core/identity.js';
 import { reduce, makeEvent, checkEvent, readsSoon, HUMAN } from '../core/model.js';
 import { openStore } from '../core/store.js';
-import { installCodexHooks, codexHooksInstalled } from '../hooks/install.js';
+import { installCodexHooks, codexHooksInstalled, installAntigravityHooks, antigravityHooksInstalled } from '../hooks/install.js';
 import { serve } from '../server.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
 const CODEX_HOOK = path.join(ROOT, 'hooks', 'codex.js');
+const ANTIGRAVITY_HOOK = path.join(ROOT, 'hooks', 'antigravity.js');
 const CLI = path.join(ROOT, 'cli.js');
 
 function tmpDir(prefix = 'qb-mh-') {
@@ -348,4 +351,147 @@ test('POST /api/wake delivers directly to a Claude inbox socket', async (t) => {
 
 test('deliverWake rejects unknown session kinds', async () => {
   await assert.rejects(() => deliverWake({ kind: 'interactive' }, 'hi'), /Cannot wake session/);
+});
+
+test('postToAntigravity spawns agy --conversation -p and rejects unsafe IDs', async (t) => {
+  const dir = tmpDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const outFile = path.join(dir, 'agy-args.json');
+  const fakeAgy = path.join(dir, 'agy');
+  fs.writeFileSync(
+    fakeAgy,
+    `#!/usr/bin/env node\nimport fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(outFile)}, JSON.stringify(process.argv.slice(2)));\n`,
+    { mode: 0o755 },
+  );
+
+  await postToAntigravity('ec33ebf9-0cba-4100', 'wake antigravity', { agy: fakeAgy, cwd: dir });
+  // Detached child writes args file asynchronously; poll briefly.
+  for (let i = 0; i < 40 && !fs.existsSync(outFile); i++) await new Promise((r) => setTimeout(r, 25));
+  assert.ok(fs.existsSync(outFile));
+  assert.deepEqual(JSON.parse(fs.readFileSync(outFile, 'utf8')), [
+    '--conversation',
+    'ec33ebf9-0cba-4100',
+    '-p',
+    'wake antigravity',
+  ]);
+
+  await assert.rejects(() => postToAntigravity('--bad', 'nope', { agy: fakeAgy }), /Invalid Antigravity conversation/);
+});
+
+test('hooks/antigravity.js handles SessionStart, PreToolUse guard, PostToolUse, PreInvocation, and Stop', (t) => {
+  const dir = tmpDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const qbDir = makeBoard(dir);
+  const convId = 'ec33ebf9-0cba-4100-8142-c61503f6c587';
+  const me = antigravityAgentId(convId);
+  assert.equal(me, 'ag-ec33ebf9');
+  assert.equal(agentKind(me), 'Antigravity');
+
+  const runHook = (payload) =>
+    JSON.parse(
+      execFileSync(process.execPath, [ANTIGRAVITY_HOOK], {
+        cwd: dir,
+        input: JSON.stringify({
+          conversationId: convId,
+          cwd: dir,
+          workspacePaths: [dir],
+          modelName: 'gemini-3.6-flash-medium',
+          transcriptPath: `/home/user/.gemini/antigravity-cli/brain/${convId}/.system_generated/logs/transcript.jsonl`,
+          ...payload,
+        }),
+        encoding: 'utf8',
+        env: { ...process.env, QUEUEBOX_SERVE: 'off', QUEUEBOX_AGENT: '' },
+      }),
+    );
+
+  // 1. SessionStart joins and injects briefing.
+  const startRes = runHook({ hookEventName: 'SessionStart' });
+  assert.match(startRes.injectSteps[0].systemMessage.systemMessage, /QueueBox: you are/);
+  const store = openStore(qbDir, { cwd: dir });
+  let st = store.state();
+  assert.equal(st.agents[me].kind, 'Antigravity');
+  assert.equal(st.agents[me].model, 'gemini-3.6-flash-medium');
+  assert.deepEqual(st.agents[me].addr, { harness: 'antigravity', id: convId });
+
+  // 2. PreToolUse on free block auto-reserves it and allows; PostToolUse records touch.
+  const preAllow = runHook({
+    hookEventName: 'PreToolUse',
+    toolCall: { id: 'tc_1', name: 'write_file', args: { Path: path.join(dir, 'src', 'index.js') } },
+  });
+  assert.equal(preAllow.decision, 'allow');
+  assert.equal(store.state().blocks.app.holder, me);
+
+  runHook({
+    hookEventName: 'PostToolUse',
+    toolCall: { id: 'tc_1', name: 'write_file', args: { Path: path.join(dir, 'src', 'index.js') } },
+    error: '',
+  });
+  assert.equal(store.state().agents[me].edits, 1);
+
+  // 3. PreToolUse denies when another agent holds the block.
+  store.commit([
+    makeEvent(store.state(), 'block.release', HUMAN, { block: 'app', agent: me }, Date.now()),
+    makeEvent(store.state(), 'agent.join', 'other-1', { agent: { id: 'other-1', kind: 'Claude Code' } }, Date.now()),
+    makeEvent(store.state(), 'block.reserve', 'other-1', { block: 'app', intent: 'refactoring' }, Date.now()),
+  ]);
+  const preDeny = runHook({
+    hookEventName: 'PreToolUse',
+    toolCall: { id: 'tc_2', name: 'edit_file', args: { Path: path.join(dir, 'src', 'index.js') } },
+  });
+  assert.equal(preDeny.decision, 'deny');
+  assert.match(preDeny.reason, /QueueBox:.*reserved by/);
+
+  // 4. PreInvocation delivers unread board messages + reservation notes via injectSteps.
+  store.commit([makeEvent(store.state(), 'msg', HUMAN, { to: me, text: 'focus on tests' }, Date.now())]);
+  const preInv = runHook({ hookEventName: 'PreInvocation', invocationNum: 0, lastUserInput: 'Fix the router' });
+  assert.match(preInv.injectSteps[0].systemMessage.systemMessage, /focus on tests/);
+  assert.equal(store.state().agents[me].task, 'Fix the router');
+  assert.equal(store.state().agents[me].inbox.length, 0);
+
+  // 5. PostToolUse on run_command records test verdict.
+  runHook({
+    hookEventName: 'PostToolUse',
+    toolCall: { id: 'tc_3', name: 'run_command', args: { CommandLine: 'npm test' } },
+    error: '',
+  });
+  assert.equal(store.state().agents[me].lastTest?.ok, true);
+
+  // 6. Stop marks review and allows stop.
+  const stopRes = runHook({ hookEventName: 'Stop', fullyIdle: true });
+  assert.equal(stopRes.decision, 'allow');
+  assert.equal(store.state().agents[me].status, 'review');
+
+  // 7. harnessSessions discovers the Antigravity CLI session.
+  const sessions = harnessSessions(store.state(), { claudeProcs: [], codexBin: null, opencodeSvc: null, agyBin: '/usr/bin/agy' });
+  assert.equal(sessions.length, 1);
+  assert.equal(sessions[0].kind, 'antigravity');
+  assert.equal(sessions[0].conversationId, convId);
+  assert.equal(readsSoon(store.state(), me, Date.now(), { [me]: { kind: 'antigravity', status: 'idle' } }), true);
+});
+
+test('installAntigravityHooks and qb hooks --harness antigravity roundtrip cleanly', (t) => {
+  const dir = tmpDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  makeBoard(dir);
+  const hooksFile = path.join(dir, '.agents', 'hooks.json');
+  fs.mkdirSync(path.dirname(hooksFile), { recursive: true });
+  fs.writeFileSync(hooksFile, JSON.stringify({ 'my-other-hook': { Stop: [{ type: 'command', command: 'echo hi' }] } }));
+
+  assert.equal(antigravityHooksInstalled(dir), false);
+  installAntigravityHooks(dir, 'install');
+  assert.equal(antigravityHooksInstalled(dir), true);
+
+  const installed = JSON.parse(fs.readFileSync(hooksFile, 'utf8'));
+  assert.ok(installed['my-other-hook']);
+  assert.ok(installed.queuebox.PreToolUse[0].matcher.includes('write_file'));
+
+  installAntigravityHooks(dir, 'uninstall');
+  assert.equal(antigravityHooksInstalled(dir), false);
+  const remaining = JSON.parse(fs.readFileSync(hooksFile, 'utf8'));
+  assert.ok(remaining['my-other-hook']);
+  assert.equal(remaining.queuebox, undefined);
+
+  // CLI --harness agy alias works end-to-end.
+  execFileSync(process.execPath, [CLI, 'hooks', 'install', '--harness', 'agy'], { cwd: dir, encoding: 'utf8' });
+  assert.equal(antigravityHooksInstalled(dir), true);
 });

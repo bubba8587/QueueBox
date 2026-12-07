@@ -44,6 +44,10 @@ export function opencodeAgentId(sessionId) {
   return `oc-${String(sessionId).replace(/[^a-z0-9]/gi, '').slice(0, 8).toLowerCase()}`;
 }
 
+export function antigravityAgentId(conversationId) {
+  return `ag-${String(conversationId).replace(/[^a-z0-9]/gi, '').slice(0, 8).toLowerCase()}`;
+}
+
 // Where the board can reach this session directly, from what its harness exports to children, or null.
 export function currentHarnessAddr(env = process.env) {
   if (env.CLAUDE_CODE_MESSAGING_SOCKET) return { harness: 'claude', socket: String(env.CLAUDE_CODE_MESSAGING_SOCKET) };
@@ -71,6 +75,7 @@ export function agentKind(id) {
   if (id.startsWith('cc-') || process.env.CLAUDECODE) return 'Claude Code';
   if (id.startsWith('cx-') || process.env.CODEX_THREAD_ID) return 'Codex';
   if (id.startsWith('oc-') || process.env.OPENCODE_SESSION_ID) return 'OpenCode';
+  if (id.startsWith('ag-')) return 'Antigravity';
   if (id.startsWith('wt-')) return 'worktree';
   return 'agent';
 }

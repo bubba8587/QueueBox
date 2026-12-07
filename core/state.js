@@ -111,7 +111,7 @@ function ensureAgent(state, id, ts, info = {}) {
     a = state.agents[id] = {
       id,
       name: info.name || (id === HUMAN ? 'You' : codename(id)),
-      kind: info.kind || (id === HUMAN ? 'human' : id.startsWith('cc-') ? 'Claude Code' : id.startsWith('cx-') ? 'Codex' : id.startsWith('oc-') ? 'OpenCode' : id.startsWith('wt-') ? 'worktree' : 'agent'),
+      kind: info.kind || (id === HUMAN ? 'human' : id.startsWith('cc-') ? 'Claude Code' : id.startsWith('cx-') ? 'Codex' : id.startsWith('oc-') ? 'OpenCode' : id.startsWith('ag-') ? 'Antigravity' : id.startsWith('wt-') ? 'worktree' : 'agent'),
       worktree: info.worktree || '',
       pty: info.pty || '',
       addr: info.addr || null,

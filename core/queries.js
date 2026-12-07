@@ -62,7 +62,7 @@ export function isIdleFree(state, agentId, now) {
   return !hasAssignedItem(state, agentId, (it) => it.status === 'open' || it.status === 'doing' || it.status === 'blocked');
 }
 
-const WAKEABLE_SESSION_KINDS = new Set(['background', 'pty', 'inbox', 'codex', 'opencode']);
+const WAKEABLE_SESSION_KINDS = new Set(['background', 'pty', 'inbox', 'codex', 'opencode', 'antigravity']);
 
 export function readsSoon(state, agentId, now, sessions = null) {
   const p = presence(state, agentId, now);

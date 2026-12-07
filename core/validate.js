@@ -214,7 +214,7 @@ function checkShape(e, now) {
         if (typeof a.socket !== 'string' || !a.socket || a.socket.length >= 300 || /[\x00-\x1f\x7f]/.test(a.socket) || !a.socket.endsWith('.sock')) bad();
       } else if (a.harness === 'codex') {
         if (typeof a.thread !== 'string' || !/^[a-zA-Z0-9][\w.-]{0,199}$/.test(a.thread)) bad();
-      } else if (a.harness === 'opencode') {
+      } else if (a.harness === 'opencode' || a.harness === 'antigravity') {
         if (typeof a.id !== 'string' || !/^[a-zA-Z0-9][\w.-]{0,199}$/.test(a.id)) bad();
       } else bad();
     }

@@ -814,12 +814,16 @@ const commands = {
       for (const e of ctx.events) if (!EVENT_TYPES.includes(e.type)) unknown.set(e.type, (unknown.get(e.type) || 0) + 1);
       if (unknown.size) lines.push(`  Written by a newer QueueBox, skipped here: ${[...unknown].map(([t, n]) => `${String(t).slice(0, 40)} (${n})`).join(', ')}. Update qb to see them.`);
       // The installer's own test, which knows the hook by its real path (B18), not by a folder name.
-      const { hooksInstalled, codexHooksInstalled } = await import('./hooks/install.js');
+      const { hooksInstalled, codexHooksInstalled, antigravityHooksInstalled } = await import('./hooks/install.js');
       const hooked = hooksInstalled(ctx.store.root);
       lines.push(`Claude Code hooks: ${hooked ? 'installed' : 'not installed (`qb hooks install`)'}`);
       const codexHooked = codexHooksInstalled(ctx.store.root);
       if (codexHooked || fs.existsSync(path.join(ctx.store.root, '.codex'))) {
         lines.push(`Codex hooks: ${codexHooked ? 'installed' : 'not installed (`qb hooks install --harness codex`)'}`);
+      }
+      const agyHooked = antigravityHooksInstalled(ctx.store.root);
+      if (agyHooked || fs.existsSync(path.join(ctx.store.root, '.agents'))) {
+        lines.push(`Antigravity hooks: ${agyHooked ? 'installed' : 'not installed (`qb hooks install --harness antigravity`)'}`);
       }
     }
     const { execFileSync } = await import('node:child_process');
@@ -896,23 +900,29 @@ const commands = {
   },
 
   async hooks(ctx) {
-    const { installHooks, installCodexHooks } = await import('./hooks/install.js');
+    const { installHooks, installCodexHooks, installAntigravityHooks } = await import('./hooks/install.js');
     const action = ctx.pos[0] || 'print';
     if (!['print', 'install', 'uninstall'].includes(action)) {
       throw new Refusal(`Unknown hook action "${action}". Use print, install, or uninstall.`);
     }
-    const harness = typeof ctx.flags.harness === 'string' ? ctx.flags.harness.toLowerCase() : 'claude';
-    if (!['claude', 'codex', 'all'].includes(harness)) {
-      throw new Refusal(`Unknown harness "${harness}". Use claude, codex, or all.`);
+    const rawHarness = typeof ctx.flags.harness === 'string' ? ctx.flags.harness.toLowerCase() : 'claude';
+    const harness = rawHarness === 'agy' ? 'antigravity' : rawHarness;
+    if (!['claude', 'codex', 'antigravity', 'all'].includes(harness)) {
+      throw new Refusal(`Unknown harness "${rawHarness}". Use claude, codex, antigravity, or all.`);
     }
     if (harness === 'codex') {
       const res = installCodexHooks(ctx.store.root, action);
       return out(ctx, res.message, res);
     }
+    if (harness === 'antigravity') {
+      const res = installAntigravityHooks(ctx.store.root, action);
+      return out(ctx, res.message, res);
+    }
     if (harness === 'all') {
       const claude = installHooks(ctx.store.root, action);
       const codex = installCodexHooks(ctx.store.root, action);
-      return out(ctx, `${claude.message}\n\n${codex.message}`, { claude, codex });
+      const antigravity = installAntigravityHooks(ctx.store.root, action);
+      return out(ctx, `${claude.message}\n\n${codex.message}\n\n${antigravity.message}`, { claude, codex, antigravity });
     }
     const res = installHooks(ctx.store.root, action);
     out(ctx, res.message, res);
@@ -1161,7 +1171,7 @@ The human
   qb board dissolve <district> [--into <id>] everything in it becomes one block
   qb board join <a> <b>... --into <id>       blocks (or districts) become one block
   qb board move <block> <district> [--before <block>]  |  qb board rename <id> "name"
-  qb hooks install|uninstall|print [--harness claude|codex|all]  hooks in .claude/settings.local.json or .codex/hooks.json
+  qb hooks install|uninstall|print [--harness claude|codex|antigravity|all]  hooks for Claude Code, Codex, or Antigravity
   qb snapshot --out <dir>                    a standalone page of this session (page, board, log)
   qb doctor                                  patterns that match nothing, unclaimed files, the log, the hooks
   qb init [--name N]                         only draw a board (qb up does this for you)
