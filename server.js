@@ -20,7 +20,7 @@ import { openStore, findBoardDir, parseLines } from './core/store.js';
 import { makeEvent, checkEvent, HUMAN, SYSTEM, worktreeAgentId, presence, autoApplyEvents } from './core/model.js';
 import { worktreeSnapshot, landed, changedBetween } from './core/worktrees.js';
 import { agentsInWorktree, branchBlocks } from './core/merges.js';
-import { startSession, listSessions, planWakes, wakePrompt, wakeSession, typeInto, memoryFromLog } from './core/launch.js';
+import { startSession, listSessions, planWakes, wakePrompt, deliverWake, harnessSessions, WAKEABLE_KINDS, memoryFromLog } from './core/launch.js';
 import { sessionAgentId } from './core/identity.js';
 import { blockForPath } from './core/glob.js';
 
@@ -350,8 +350,7 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
     if (plan.reasons.some((r) => r.kind === 'nudge')) wakeMemory.nudged.add(plan.agent);
     let failed = '';
     try {
-      if (plan.session.kind === 'pty') await typeInto(plan.session.sock, wakePrompt(plan));
-      else await wakeSession(plan.session, wakePrompt(plan));
+      await deliverWake(plan.session, wakePrompt(plan));
     } catch (err) {
       failed = err.message;
     }
@@ -370,16 +369,29 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
       .filter((a) => a.pty && !a.leftAt && path.dirname(a.pty) === ptyDir && fs.existsSync(a.pty))
       .map((a) => ({ kind: 'pty', status: 'idle', agent: a.id, sock: a.pty, id: `pty:${a.id}`, cwd: a.worktree || store.root }));
   }
+  // Merge direct harness sessions (Claude inbox sockets, Codex threads, OpenCode), `qb run` PTYs, and `claude --bg`
+  // sessions, deduplicating by agent id in preference order (direct harness > pty > claude agents).
+  async function allSessions(st = store.state()) {
+    const merged = new Map();
+    const add = (s) => {
+      const id = s.agent || sessionAgentId(s.sessionId);
+      if (id && !merged.has(id)) merged.set(id, s);
+    };
+    for (const s of harnessSessions(st, { root: store.root })) add(s);
+    for (const s of ptySessions()) add(s);
+    for (const s of await listSessions()) add(s);
+    return [...merged.values()];
+  }
   let waking = false;
-  // Which agents run as background sessions, and idle or busy, for the page (a message to an idle background agent
-  // wakes it; to one in a terminal it waits for its next prompt): sent on change and to each new page (T28).
+  // Which agents have wakeable sessions, and idle or busy, for the page (a message to an idle wakeable agent
+  // wakes it; to one in a plain terminal without a socket it waits for its next prompt): sent on change and to each new page (T28).
   let sessionsSeen = '{}';
   async function manageIdle() {
     if (waking || process.env.QUEUEBOX === 'off' || process.env.QUEUEBOX_WAKE === 'off') return;
     waking = true;
     try {
-      const ptys = ptySessions();
-      const all = [...(await listSessions()), ...ptys];
+      const st = store.state();
+      const all = await allSessions(st);
       const byAgent = Object.fromEntries(all.map((x) => [x.agent || sessionAgentId(x.sessionId), { kind: x.kind, status: x.status || '' }]));
       const seen = JSON.stringify(byAgent);
       if (seen !== sessionsSeen) {
@@ -387,10 +399,9 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
         broadcast('sessions', byAgent);
       }
       if (board.nudgeIdle === false) return;
-      const sessions = all.filter((s) => s.kind === 'background' || s.kind === 'pty');
+      const sessions = all.filter((s) => WAKEABLE_KINDS.has(s.kind));
       if (!sessions.length) return;
       const cli = path.join(HERE, 'qb');
-      const st = store.state();
       const branches = worktrees ? branchBlocks(st, worktrees) : null;
       for (const plan of planWakes(st, sessions, Date.now(), wakeMemory, { cli, branches })) await runWake(plan);
     } catch (err) {
@@ -618,11 +629,12 @@ export async function serve({ port = 4477, host = '127.0.0.1', open = false, qui
     const st = store.state();
     const agent = st.agents[body?.agent];
     if (!agent || body.agent === HUMAN) return noStore(c, { ok: false, message: `No agent "${String(body?.agent).slice(0, 60)}".` }, 400);
-    const session = ptySessions().find((x) => x.agent === agent.id) || (await listSessions()).find((x) => sessionAgentId(x.sessionId) === agent.id);
+    const session = (await allSessions(st)).find((x) => (x.agent || sessionAgentId(x.sessionId)) === agent.id);
     if (!session) return noStore(c, { ok: false, message: `${agent.name} has no session the board can reach. Start it with \`qb run -- claude\` (any agent CLI works), or Start an agent here.` }, 409);
-    if (session.kind !== 'background' && session.kind !== 'pty') return noStore(c, { ok: false, message: `${agent.name} is in a plain terminal, which the board can't type into. Restart it under \`qb run -- claude\` and the board can wake it.` }, 409);
+    if (!WAKEABLE_KINDS.has(session.kind)) return noStore(c, { ok: false, message: `${agent.name} is in a plain terminal without a reachable inbox socket. Restart it under \`qb run -- claude\` and the board can wake it.` }, 409);
     const p = presence(st, agent.id, Date.now());
-    if (session.kind === 'pty' ? p === 'working' : session.status !== 'idle') return noStore(c, { ok: false, message: `${agent.name} is working already.` }, 409);
+    const busy = session.kind === 'background' ? session.status !== 'idle' : session.kind === 'inbox' ? session.status !== 'idle' || p === 'working' : p === 'working';
+    if (busy) return noStore(c, { ok: false, message: `${agent.name} is working already.` }, 409);
     const [plan] = planWakes(st, [session], Date.now(), { woken: new Map(), nudged: new Set(wakeMemory.nudged) }, { cli: path.join(HERE, 'qb'), settleMs: 0, force: true });
     if (!plan) return noStore(c, { ok: false, message: `${agent.name} cannot be woken right now.` }, 409);
     const done = await runWake(plan);

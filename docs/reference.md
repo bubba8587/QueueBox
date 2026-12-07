@@ -90,7 +90,7 @@ Nothing in QueueBox depends on which agent or model does the work. There are thr
    `qb test pass|fail "<what ran>"`, ask the human with `qb ask "<question>"` and read answers with `qb inbox`. When
    your branch is ready, commit and run `qb ready`; release your blocks with `qb release --landed`.
    ```
-3. **Hooks.** A harness with lifecycle hooks can do all of that without the agent's attention. `hooks/claude-code.js` is the one written so far; another harness needs the same mapping: session start to `agent.join`, a prompt to `agent.status working`, an edit about to happen to a reservation check, an edit done to `touch`, a permission prompt to `agent.status waiting`, a turn's end to `agent.status review`, and the session's end to `agent.leave`.
+3. **Hooks and direct waking.** A harness with lifecycle hooks can join, report status, and receive wakes without the agent's attention. `hooks/claude-code.js` (installed with `qb hooks install`) covers Claude Code; `hooks/codex.js` (installed with `qb hooks install --harness codex`, or `--harness all`) covers Codex's `SessionStart`, `UserPromptSubmit`, `Stop`, and `SessionEnd` events and registers its `CODEX_THREAD_ID` so the board can wake it via `codex queue`. Claude Code sessions are also woken directly through their Unix inbox socket (`messagingSocketPath` / `CLAUDE_CODE_MESSAGING_SOCKET`), and OpenCode sessions that run `qb` commands register `OPENCODE_SESSION_ID` so the board can wake them via OpenCode's local service (`/api/session/<id>/prompt`). Any other CLI agent can still be woken via `qb run -- <agent>`.
 
 ## Worktrees and the merge queue
 

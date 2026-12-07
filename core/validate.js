@@ -206,6 +206,18 @@ function checkShape(e, now) {
     if (given(e.agent.id)) checks.push(id(e.agent.id, 'agent'));
     if (given(e.agent.color) && !PALETTE.includes(e.agent.color)) checks.push(`Colors are ${PALETTE.join(', ')}.`);
     if (e.agent.pty !== undefined && !(typeof e.agent.pty === 'string' && e.agent.pty.length < 300 && (e.agent.pty === '' || /\/ptys\/[\w.-]+\.sock$/.test(e.agent.pty)))) checks.push('pty is the path of a qb run socket.');
+    if (e.agent.addr !== undefined && e.agent.addr !== null) {
+      const a = e.agent.addr;
+      const bad = () => checks.push('addr is a claude socket, codex thread, or opencode session address.');
+      if (!a || typeof a !== 'object' || Array.isArray(a)) bad();
+      else if (a.harness === 'claude') {
+        if (typeof a.socket !== 'string' || !a.socket || a.socket.length >= 300 || /[\x00-\x1f\x7f]/.test(a.socket) || !a.socket.endsWith('.sock')) bad();
+      } else if (a.harness === 'codex') {
+        if (typeof a.thread !== 'string' || !/^[a-zA-Z0-9][\w.-]{0,199}$/.test(a.thread)) bad();
+      } else if (a.harness === 'opencode') {
+        if (typeof a.id !== 'string' || !/^[a-zA-Z0-9][\w.-]{0,199}$/.test(a.id)) bad();
+      } else bad();
+    }
   }
   if (e.type === 'item.update' || e.type === 'item.delete' || ((e.type === 'block.queue' || e.type === 'block.unqueue') && given(e.item))) checks.push(id(e.item, 'item'));
   if (e.type === 'item.update') {

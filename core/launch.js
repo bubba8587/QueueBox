@@ -9,15 +9,19 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { isIdleFree, presence, blockMeta, queuePlan } from './model.js';
 import { sessionAgentId as sessionAgentIdOf } from './identity.js';
 
-// The `claude` on PATH, or null.
-export function findClaude(env = process.env) {
+export const WAKEABLE_KINDS = new Set(['background', 'pty', 'inbox', 'codex', 'opencode']);
+
+// An executable on PATH, or null.
+export function findBin(name, env = process.env) {
+  const file = process.platform === 'win32' ? `${name}.exe` : name;
   for (const dir of String(env.PATH || '').split(path.delimiter)) {
     if (!dir) continue;
-    const p = path.join(dir, process.platform === 'win32' ? 'claude.exe' : 'claude');
+    const p = path.join(dir, file);
     try {
       fs.accessSync(p, fs.constants.X_OK);
       return p;
@@ -26,6 +30,22 @@ export function findClaude(env = process.env) {
     }
   }
   return null;
+}
+
+// The `claude` on PATH, or null.
+export function findClaude(env = process.env) {
+  return findBin('claude', env);
+}
+
+// Whether a process with this pid exists.
+export function processRunning(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === 'EPERM';
+  }
 }
 
 // What a session started from the board is told. Fixed text; only the board's own `qb` path goes in.
@@ -150,9 +170,213 @@ export function typeInto(sock, text, { enterAfterMs = 400, timeoutMs = 5000, max
   });
 }
 
-// Which idle agents to wake and why: pure, so it can be tested without sessions. `sessions` is `claude agents
-// --json`; `memory` carries, between calls, when each agent was last woken (`woken`) and which were nudged this
-// idle stretch (`nudged`), and is updated here. Returns [{ agent, session, reasons, claim }] where reasons are
+// Claude Code config directories (CLAUDE_CONFIG_DIR, else ~/.claude).
+export function claudeConfigDirs(env = process.env) {
+  if (env.CLAUDE_CONFIG_DIR) {
+    const dirs = String(env.CLAUDE_CONFIG_DIR).split(path.delimiter).map((d) => d.trim()).filter(Boolean);
+    if (dirs.length) return dirs;
+  }
+  return [path.join(os.homedir(), '.claude')];
+}
+
+// Running Claude Code sessions from `<config-dir>/sessions/<pid>.json`, including each session's inbox socket path.
+export function readClaudeProcesses({ configDirs = claudeConfigDirs(), isAlive = processRunning } = {}) {
+  const out = [];
+  for (const dir of configDirs) {
+    const sessDir = path.join(dir, 'sessions');
+    let names;
+    try {
+      names = fs.readdirSync(sessDir);
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      const m = /^(\d+)\.json$/.exec(name);
+      if (!m) continue;
+      const pid = Number(m[1]);
+      if (!isAlive(pid)) continue;
+      try {
+        const raw = JSON.parse(fs.readFileSync(path.join(sessDir, name), 'utf8'));
+        if (!raw || typeof raw !== 'object' || typeof raw.sessionId !== 'string') continue;
+        out.push({
+          pid,
+          sessionId: raw.sessionId,
+          cwd: typeof raw.cwd === 'string' ? raw.cwd : '',
+          status: typeof raw.status === 'string' ? raw.status : '',
+          socket: typeof raw.messagingSocketPath === 'string' ? raw.messagingSocketPath : null,
+        });
+      } catch {
+        // Mid-write or gone.
+      }
+    }
+  }
+  return out;
+}
+
+// Deliver a prompt directly to a Claude Code session's Unix inbox socket as one NDJSON line.
+// Works for both interactive and background Claude Code sessions (sessions bypassing permissions need
+// `crossSessionInbound: "accept"` in Claude Code settings).
+export function postToClaude(socketPath, text, { timeoutMs = 2000 } = {}) {
+  if (!socketPath || typeof socketPath !== 'string') return Promise.reject(new Error('Missing Claude inbox socket path.'));
+  const line = JSON.stringify({ type: 'user', message: { role: 'user', content: String(text) } });
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const done = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      fn(val);
+    };
+    const conn = net.createConnection(socketPath);
+    conn.setTimeout(timeoutMs, () => {
+      conn.destroy(new Error('timed out waiting for the Claude inbox socket'));
+    });
+    conn.on('error', (err) => {
+      const closed = err.code === 'ENOENT' || err.code === 'ECONNREFUSED' || err.code === 'EPIPE' || err.code === 'ECONNRESET';
+      done(reject, new Error(closed ? 'its Claude inbox socket has closed' : err.message));
+    });
+    conn.on('close', () => done(resolve));
+    conn.end(`${line}\n`);
+  });
+}
+
+const SAFE_HARNESS_ID = /^[a-zA-Z0-9][\w.-]{0,199}$/;
+
+// Deliver a prompt to a Codex session via `codex queue --thread <id> --message <text>`.
+export function postToCodex(thread, text, { codex = findBin('codex'), timeoutMs = 10_000 } = {}) {
+  if (!codex) return Promise.reject(new Error('Codex (`codex`) isn\'t on the server\'s PATH.'));
+  if (!SAFE_HARNESS_ID.test(String(thread || ''))) return Promise.reject(new Error('Invalid Codex thread identifier.'));
+  return new Promise((resolve, reject) => {
+    execFile(codex, ['queue', '--thread', String(thread), '--message', String(text)], { timeout: timeoutMs }, (err, stdout, stderr) => {
+      const output = `${stdout || ''}${stderr || ''}`.trim();
+      if (err) reject(new Error(`\`codex queue\` failed: ${output.split('\n').pop() || err.message}`));
+      else resolve(output);
+    });
+  });
+}
+
+// OpenCode's state directory (XDG_STATE_HOME/opencode, else ~/.local/state/opencode).
+export function opencodeStateDir(env = process.env) {
+  const base = env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state');
+  return path.join(base, 'opencode');
+}
+
+// Discover OpenCode's local background service from service.json or server.json.
+export function readOpencodeService({ stateDir = opencodeStateDir(), isAlive = processRunning } = {}) {
+  for (const name of ['service.json', 'server.json']) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(path.join(stateDir, name), 'utf8'));
+      if (!raw || typeof raw !== 'object' || typeof raw.url !== 'string') continue;
+      const pid = Number(raw.pid);
+      if (!isAlive(pid)) continue;
+      const password = typeof raw.password === 'string'
+        ? raw.password
+        : fs.readFileSync(path.join(stateDir, 'password'), 'utf8').trim();
+      if (!password) continue;
+      return { url: raw.url, pid, password };
+    } catch {
+      // Try next file.
+    }
+  }
+  return null;
+}
+
+// Deliver a prompt to an OpenCode session via POST /api/session/<id>/prompt on its local service.
+export async function postToOpencode(sessionId, text, { service = readOpencodeService(), timeoutMs = 5000, fetchImpl = fetch } = {}) {
+  if (!service) throw new Error('OpenCode\'s local service isn\'t running.');
+  if (!SAFE_HARNESS_ID.test(String(sessionId || ''))) throw new Error('Invalid OpenCode session identifier.');
+  const auth = Buffer.from(`opencode:${service.password}`).toString('base64');
+  const url = new URL(`/api/session/${encodeURIComponent(String(sessionId))}/prompt`, service.url);
+  const res = await fetchImpl(url, {
+    method: 'POST',
+    headers: { authorization: `Basic ${auth}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ text: String(text) }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`OpenCode returned ${res.status}: ${(await res.text()).slice(0, 200)}`);
+}
+
+// Direct-delivery sessions for active agents on the board: Claude inbox sockets, Codex threads, and OpenCode sessions.
+export function harnessSessions(state, { claudeProcs = readClaudeProcesses(), opencodeSvc = readOpencodeService(), codexBin = findBin('codex'), exists = fs.existsSync, root = '' } = {}) {
+  const byClaudeAgent = new Map();
+  for (const p of claudeProcs) {
+    if (p.socket && exists(p.socket)) byClaudeAgent.set(sessionAgentIdOf(p.sessionId), p);
+  }
+  const out = [];
+  for (const a of Object.values(state.agents || {})) {
+    if (a.leftAt) continue;
+    const proc = byClaudeAgent.get(a.id);
+    if (proc) {
+      out.push({
+        kind: 'inbox',
+        harness: 'claude',
+        status: proc.status || 'idle',
+        agent: a.id,
+        sessionId: proc.sessionId,
+        socket: proc.socket,
+        id: `inbox:${a.id}`,
+        cwd: proc.cwd || a.worktree || root,
+      });
+      continue;
+    }
+    const addr = a.addr;
+    if (!addr || typeof addr !== 'object') continue;
+    if (addr.harness === 'claude' && addr.socket && exists(addr.socket)) {
+      out.push({
+        kind: 'inbox',
+        harness: 'claude',
+        status: 'idle',
+        agent: a.id,
+        socket: addr.socket,
+        id: `inbox:${a.id}`,
+        cwd: a.worktree || root,
+      });
+    } else if (addr.harness === 'codex' && addr.thread && codexBin) {
+      out.push({
+        kind: 'codex',
+        harness: 'codex',
+        status: 'idle',
+        agent: a.id,
+        thread: addr.thread,
+        id: `codex:${a.id}`,
+        cwd: a.worktree || root,
+      });
+    } else if (addr.harness === 'opencode' && addr.id && opencodeSvc) {
+      out.push({
+        kind: 'opencode',
+        harness: 'opencode',
+        status: 'idle',
+        agent: a.id,
+        sessionId: addr.id,
+        id: `opencode:${a.id}`,
+        cwd: a.worktree || root,
+      });
+    }
+  }
+  return out;
+}
+
+// Deliver a wake prompt to any wakeable session kind.
+export function deliverWake(session, prompt, opts = {}) {
+  switch (session?.kind) {
+    case 'pty':
+      return typeInto(session.sock, prompt, opts);
+    case 'inbox':
+      return postToClaude(session.socket, prompt, opts);
+    case 'codex':
+      return postToCodex(session.thread, prompt, opts);
+    case 'opencode':
+      return postToOpencode(session.sessionId, prompt, opts);
+    case 'background':
+      return wakeSession(session, prompt, opts);
+    default:
+      return Promise.reject(new Error(`Cannot wake session of kind "${session?.kind || 'unknown'}".`));
+  }
+}
+
+// Which idle agents to wake and why: pure, so it can be tested without sessions. `sessions` is the merged list of
+// wakeable sessions (Claude inbox sockets, Codex threads, OpenCode sessions, `qb run` PTYs, and `claude --bg`);
+// `memory` carries, between calls, when each agent was last woken (`woken`) and which were nudged this idle stretch
+// (`nudged`), and is updated here. Returns [{ agent, session, reasons, claim }] where reasons are
 // { kind: 'inbox'|'given'|'blocks'|'queue'|'nudge', text } and claim is the queued block to reserve for it first.
 export function planWakes(state, sessions, now, memory, { cli = 'qb', settleMs = 60_000, force = false, branches = null } = {}) {
   const plans = [];
@@ -162,7 +386,7 @@ export function planWakes(state, sessions, now, memory, { cli = 'qb', settleMs =
   const wakeable = (s) => {
     const id = s.agent || sessionAgentIdOf(s.sessionId);
     const a = state.agents[id];
-    if (!a || a.leftAt || a.finishing || (s.kind !== 'background' && s.kind !== 'pty') || s.status !== 'idle') return null;
+    if (!a || a.leftAt || a.finishing || !WAKEABLE_KINDS.has(s.kind) || s.status !== 'idle') return null;
     if (!isIdleFree(state, id, now) || now - (memory.woken.get(id) || 0) < settleMs) return null;
     return id;
   };
@@ -176,7 +400,7 @@ export function planWakes(state, sessions, now, memory, { cli = 'qb', settleMs =
     // planning turn a nudge starts is busy too, and must not earn it a second nudge (B25).
     const hasWork = a.held.length > 0 || Object.values(state.items).some((it) => it.assignee === id && ['open', 'doing', 'blocked'].includes(it.status));
     if (hasWork) memory.nudged.delete(id);
-    if ((s.kind !== 'background' && s.kind !== 'pty') || s.status !== 'idle') continue;
+    if (!WAKEABLE_KINDS.has(s.kind) || s.status !== 'idle') continue;
     const p = presence(state, id, now);
     if (p !== 'review' && p !== 'idle' && p !== 'waiting' && p !== 'stale' && p !== 'blocked') continue;
     if (now - (memory.woken.get(id) || 0) < settleMs) continue;
@@ -227,7 +451,14 @@ export function planWakes(state, sessions, now, memory, { cli = 'qb', settleMs =
 
 // What a woken session is told: fixed framing around the board's own facts.
 export function wakePrompt(plan) {
-  return [`QueueBox woke you: something on the board is waiting for you.`, ...plan.reasons.map((r) => `- ${r.text}`), 'Do it the way this repository\'s CLAUDE.md says, then end your turn; the board wakes you again when more comes.'].join('\n');
+  const lines = [
+    'QueueBox woke you: something on the board is waiting for you.',
+    ...plan.reasons.map((r) => `- ${r.text}`),
+    'Do it the way this repository\'s CLAUDE.md says, then end your turn; the board wakes you again when more comes.',
+  ];
+  // Claude Code sessions that receive an inbox-socket post may otherwise try to reply with SendMessage.
+  if (plan.session?.kind === 'inbox') lines.push('Answer on the board or in your terminal, not with SendMessage.');
+  return lines.join('\n');
 }
 
 // The wake memory (who was woken when, who was nudged this idle stretch) rebuilt from the log, so a server restart

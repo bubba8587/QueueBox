@@ -62,11 +62,13 @@ export function isIdleFree(state, agentId, now) {
   return !hasAssignedItem(state, agentId, (it) => it.status === 'open' || it.status === 'doing' || it.status === 'blocked');
 }
 
+const WAKEABLE_SESSION_KINDS = new Set(['background', 'pty', 'inbox', 'codex', 'opencode']);
+
 export function readsSoon(state, agentId, now, sessions = null) {
   const p = presence(state, agentId, now);
   const tag = state.agents[agentId]?.activity?.tag;
   if (p === 'working' || (p === 'waiting' && tag === 'permission')) return true;
-  return sessions?.[agentId]?.kind === 'background' && state.board?.nudgeIdle !== false;
+  return WAKEABLE_SESSION_KINDS.has(sessions?.[agentId]?.kind) && state.board?.nudgeIdle !== false;
 }
 
 export function activityOf(state, agentId, now) {

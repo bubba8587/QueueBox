@@ -111,9 +111,10 @@ function ensureAgent(state, id, ts, info = {}) {
     a = state.agents[id] = {
       id,
       name: info.name || (id === HUMAN ? 'You' : codename(id)),
-      kind: info.kind || (id === HUMAN ? 'human' : id.startsWith('cc-') ? 'Claude Code' : id.startsWith('wt-') ? 'worktree' : 'agent'),
+      kind: info.kind || (id === HUMAN ? 'human' : id.startsWith('cc-') ? 'Claude Code' : id.startsWith('cx-') ? 'Codex' : id.startsWith('oc-') ? 'OpenCode' : id.startsWith('wt-') ? 'worktree' : 'agent'),
       worktree: info.worktree || '',
       pty: info.pty || '',
+      addr: info.addr || null,
       color: info.color || pickColor(state, id, ts),
       model: info.model || '',
       where: info.where || '',
@@ -305,6 +306,7 @@ export function apply(state, e) {
       const info = e.agent || {};
       for (const k of ['name', 'kind', 'model', 'where', 'color', 'worktree']) if (info[k]) me[k] = info[k];
       if (info.pty !== undefined) me.pty = info.pty;
+      if (info.addr !== undefined) me.addr = info.addr;
       if (me.leftAt || !me.joinedAt) me.joinedAt = e.ts;
       me.leftAt = 0;
       if (e.task) me.task = e.task;

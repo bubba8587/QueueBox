@@ -82,11 +82,19 @@ async function main() {
     const a = state.agents[me];
     return a && !a.leftAt && a.joinedAt;
   };
-  // Under `qb run` the session sits in a terminal QueueBox can type into; the board learns its socket here.
+  // Under `qb run` the session sits in a terminal QueueBox can type into; Claude Code also exports its inbox socket.
   const pty = process.env.QUEUEBOX_PTY || '';
+  const sock = process.env.CLAUDE_CODE_MESSAGING_SOCKET || '';
+  const addr = sock && sock.endsWith('.sock') ? { harness: 'claude', socket: sock } : undefined;
   const ensureJoined = () => {
-    if (joined()) return state.agents[me].pty === pty ? [] : [ev('agent.join', { agent: { id: me, pty } })];
-    return [ev('agent.join', { agent: { id: me, kind: 'Claude Code', where: whereAmI(cwd), worktree: worktreeHere(cwd)?.path || '', model: process.env.QUEUEBOX_MODEL || '', pty }, task: '' })];
+    if (joined()) {
+      const a = state.agents[me];
+      const samePty = a.pty === pty;
+      const sameAddr = !addr || (a.addr?.harness === 'claude' && a.addr?.socket === addr.socket);
+      if (samePty && sameAddr) return [];
+      return [ev('agent.join', { agent: { id: me, pty, ...(addr ? { addr } : {}) } })];
+    }
+    return [ev('agent.join', { agent: { id: me, kind: 'Claude Code', where: whereAmI(cwd), worktree: worktreeHere(cwd)?.path || '', model: process.env.QUEUEBOX_MODEL || '', pty, ...(addr ? { addr } : {}) }, task: '' })];
   };
 
   // An agent that has just gone idle (nothing reserved, nothing assigned, no question of its own) is kept going

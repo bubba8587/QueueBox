@@ -16,7 +16,7 @@ import { openStore, remoteStore, findBoardDir, parseLines } from './core/store.j
 import { changedFiles } from './core/files.js';
 import { worktreeSnapshot } from './core/worktrees.js';
 import { mergeChecks, agentsInWorktree, blocksOf, mergeCommand } from './core/merges.js';
-import { whoAmI, whereAmI, agentKind, worktreeHere } from './core/identity.js';
+import { whoAmI, whereAmI, agentKind, worktreeHere, currentHarnessAddr } from './core/identity.js';
 
 // The board.json shape this qb reads and writes. A newer board is read for what this one knows (qb doctor says so).
 const BOARD_SCHEMA = 1;
@@ -61,7 +61,7 @@ export function parse(argv) {
 const VALUE_FLAGS = new Set([
   'url', 'as', 'agent', 'name', 'task', 'model', 'kind', 'note', 'for', 'outcome',
   'op', 'block', 'answer', 'to', 'district', 'n', 'since', 'worktree', 'port',
-  'host', 'out', 'into', 'before', 'detail', 'timeout', 'title',
+  'host', 'out', 'into', 'before', 'detail', 'timeout', 'title', 'harness',
 ]);
 
 const BOOLEAN = new Set([
@@ -108,9 +108,10 @@ function joinIfNeeded(ctx, extra = {}) {
   const a = ctx.state.agents[ctx.me];
   if (ctx.me === HUMAN) return [];
   if (a && !a.leftAt && a.joinedAt) return [];
+  const addr = currentHarnessAddr();
   return [
     makeEvent(ctx.state, 'agent.join', ctx.me, {
-      agent: { id: ctx.me, name: extra.name || a?.name || (ctx.me.startsWith('wt-') ? ctx.me.slice(3) : undefined), kind: extra.kind || agentKind(ctx.me), model: extra.model || process.env.QUEUEBOX_MODEL || '', where: whereAmI(), worktree: worktreeHere()?.path || '' },
+      agent: { id: ctx.me, name: extra.name || a?.name || (ctx.me.startsWith('wt-') ? ctx.me.slice(3) : undefined), kind: extra.kind || agentKind(ctx.me), model: extra.model || process.env.QUEUEBOX_MODEL || '', where: whereAmI(), worktree: worktreeHere()?.path || '', ...(addr ? { addr } : {}) },
       task: extra.task || '',
     }, ctx.now),
   ];
@@ -253,8 +254,9 @@ const commands = {
     const { name, task, model, kind } = ctx.flags;
     const events = [];
     const a = ctx.state.agents[ctx.me];
+    const addr = currentHarnessAddr();
     if (!a || a.leftAt || !a.joinedAt) events.push(...joinIfNeeded(ctx, { name, task, model, kind }));
-    else events.push(ev(ctx, 'agent.join', { agent: { id: ctx.me, name, kind, model, where: whereAmI(), worktree: worktreeHere()?.path || '' }, task: task || a.task }));
+    else events.push(ev(ctx, 'agent.join', { agent: { id: ctx.me, name, kind, model, where: whereAmI(), worktree: worktreeHere()?.path || '', ...(addr ? { addr } : {}) }, task: task || a.task }));
     await commit(ctx, events);
     const me = ctx.state.agents[ctx.me];
     out(ctx, `You are ${me.name} (${me.id}) on the ${ctx.board.name} board.${me.task ? ` Task: ${me.task}.` : ''}\n${protocolHint()}`, me);
@@ -337,8 +339,9 @@ const commands = {
           const a = fresh.agents[ctx.me];
           const events = [];
           if (ctx.me !== HUMAN && (!a || a.leftAt || !a.joinedAt)) {
+            const addr = currentHarnessAddr();
             events.push(makeEvent(fresh, 'agent.join', ctx.me, {
-              agent: { id: ctx.me, name: a?.name || (ctx.me.startsWith('wt-') ? ctx.me.slice(3) : undefined), kind: agentKind(ctx.me), model: process.env.QUEUEBOX_MODEL || '', where: whereAmI(), worktree: worktreeHere()?.path || '' },
+              agent: { id: ctx.me, name: a?.name || (ctx.me.startsWith('wt-') ? ctx.me.slice(3) : undefined), kind: agentKind(ctx.me), model: process.env.QUEUEBOX_MODEL || '', where: whereAmI(), worktree: worktreeHere()?.path || '', ...(addr ? { addr } : {}) },
               task: '',
             }, now));
           }
@@ -811,9 +814,13 @@ const commands = {
       for (const e of ctx.events) if (!EVENT_TYPES.includes(e.type)) unknown.set(e.type, (unknown.get(e.type) || 0) + 1);
       if (unknown.size) lines.push(`  Written by a newer QueueBox, skipped here: ${[...unknown].map(([t, n]) => `${String(t).slice(0, 40)} (${n})`).join(', ')}. Update qb to see them.`);
       // The installer's own test, which knows the hook by its real path (B18), not by a folder name.
-      const { hooksInstalled } = await import('./hooks/install.js');
+      const { hooksInstalled, codexHooksInstalled } = await import('./hooks/install.js');
       const hooked = hooksInstalled(ctx.store.root);
       lines.push(`Claude Code hooks: ${hooked ? 'installed' : 'not installed (`qb hooks install`)'}`);
+      const codexHooked = codexHooksInstalled(ctx.store.root);
+      if (codexHooked || fs.existsSync(path.join(ctx.store.root, '.codex'))) {
+        lines.push(`Codex hooks: ${codexHooked ? 'installed' : 'not installed (`qb hooks install --harness codex`)'}`);
+      }
     }
     const { execFileSync } = await import('node:child_process');
     let mergeTree = false;
@@ -889,10 +896,23 @@ const commands = {
   },
 
   async hooks(ctx) {
-    const { installHooks } = await import('./hooks/install.js');
+    const { installHooks, installCodexHooks } = await import('./hooks/install.js');
     const action = ctx.pos[0] || 'print';
     if (!['print', 'install', 'uninstall'].includes(action)) {
       throw new Refusal(`Unknown hook action "${action}". Use print, install, or uninstall.`);
+    }
+    const harness = typeof ctx.flags.harness === 'string' ? ctx.flags.harness.toLowerCase() : 'claude';
+    if (!['claude', 'codex', 'all'].includes(harness)) {
+      throw new Refusal(`Unknown harness "${harness}". Use claude, codex, or all.`);
+    }
+    if (harness === 'codex') {
+      const res = installCodexHooks(ctx.store.root, action);
+      return out(ctx, res.message, res);
+    }
+    if (harness === 'all') {
+      const claude = installHooks(ctx.store.root, action);
+      const codex = installCodexHooks(ctx.store.root, action);
+      return out(ctx, `${claude.message}\n\n${codex.message}`, { claude, codex });
     }
     const res = installHooks(ctx.store.root, action);
     out(ctx, res.message, res);
@@ -1141,7 +1161,7 @@ The human
   qb board dissolve <district> [--into <id>] everything in it becomes one block
   qb board join <a> <b>... --into <id>       blocks (or districts) become one block
   qb board move <block> <district> [--before <block>]  |  qb board rename <id> "name"
-  qb hooks install|uninstall|print           Claude Code hooks, in .claude/settings.local.json
+  qb hooks install|uninstall|print [--harness claude|codex|all]  hooks in .claude/settings.local.json or .codex/hooks.json
   qb snapshot --out <dir>                    a standalone page of this session (page, board, log)
   qb doctor                                  patterns that match nothing, unclaimed files, the log, the hooks
   qb init [--name N]                         only draw a board (qb up does this for you)

@@ -6,7 +6,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'claude-code.js');
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SCRIPT = path.join(HERE, 'claude-code.js');
+const CODEX_SCRIPT = path.join(HERE, 'codex.js');
+
 const EVENTS = {
   SessionStart: null,
   UserPromptSubmit: null,
@@ -20,51 +23,79 @@ const EVENTS = {
   SessionEnd: null,
 };
 
+const CODEX_EVENTS = {
+  SessionStart: null,
+  UserPromptSubmit: null,
+  Stop: null,
+  SessionEnd: null,
+};
+
 export function shellQuote(s) {
   return `'${String(s).replace(/'/g, `'\\''`)}'`;
 }
 
-// QueueBox lives outside the host repository, so the hook names its script by absolute path: a path relative to
-// the project would break in a worktree, which sits at a different depth.
-export function hookConfig(scriptPath = SCRIPT) {
+function buildHookConfig(events, scriptPath) {
   const command = `node ${shellQuote(scriptPath.split(path.sep).join('/'))}`;
   const hooks = Object.create(null);
-  for (const [event, matcher] of Object.entries(EVENTS)) {
+  for (const [event, matcher] of Object.entries(events)) {
     hooks[event] = [{ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command, timeout: 10 }] }];
   }
   return { hooks };
 }
 
+// QueueBox lives outside the host repository, so the hook names its script by absolute path: a path relative to
+// the project would break in a worktree, which sits at a different depth.
+export function hookConfig(scriptPath = SCRIPT) {
+  return buildHookConfig(EVENTS, scriptPath);
+}
+
+export function codexHookConfig(scriptPath = CODEX_SCRIPT) {
+  return buildHookConfig(CODEX_EVENTS, scriptPath);
+}
+
+function makeMatcher(scriptPath, fallbackPattern) {
+  const posix = scriptPath.split(path.sep).join('/');
+  const quoted = shellQuote(posix);
+  const isOurHook = (x) => {
+    if (!x || typeof x !== 'object') return false;
+    const cmd = String(x.command || '');
+    return cmd.includes(posix) || cmd.includes(quoted) || fallbackPattern.test(cmd);
+  };
+  const ours = (entry) => Boolean(entry && typeof entry === 'object' && Array.isArray(entry.hooks) && entry.hooks.some(isOurHook));
+  return { isOurHook, ours };
+}
+
 // Ours is this very script, by its absolute path, or one by either name of the tool: the folder isn't renamed with
 // it, so matching a name alone installed a fresh copy on every run (B18).
-const SCRIPT_POSIX = SCRIPT.split(path.sep).join('/');
-const SCRIPT_QUOTED = shellQuote(SCRIPT_POSIX);
-const isOurHook = (x) => {
-  if (!x || typeof x !== 'object') return false;
-  const cmd = String(x.command || '');
-  return cmd.includes(SCRIPT_POSIX) || cmd.includes(SCRIPT_QUOTED) || /(blockmap|queuebox)\/hooks\/claude-code\.js/i.test(cmd);
-};
-const ours = (entry) => Boolean(entry && typeof entry === 'object' && Array.isArray(entry.hooks) && entry.hooks.some(isOurHook));
+const CLAUDE_MATCH = makeMatcher(SCRIPT, /(blockmap|queuebox)\/hooks\/claude-code\.js/i);
+const CODEX_MATCH = makeMatcher(CODEX_SCRIPT, /(blockmap|queuebox)\/hooks\/codex\.js/i);
 
-export function hooksInstalled(root) {
+function isInstalled(file, events, ours) {
   try {
-    const hooks = JSON.parse(fs.readFileSync(path.join(root, '.claude', 'settings.local.json'), 'utf8')).hooks || {};
-    return Object.keys(EVENTS).every((e) => Object.hasOwn(hooks, e) && Array.isArray(hooks[e]) && hooks[e].some(ours));
+    const hooks = JSON.parse(fs.readFileSync(file, 'utf8')).hooks || {};
+    return Object.keys(events).every((e) => Object.hasOwn(hooks, e) && Array.isArray(hooks[e]) && hooks[e].some(ours));
   } catch {
     return false;
   }
 }
 
-export function installHooks(root, action = 'print') {
-  const file = path.join(root, '.claude', 'settings.local.json');
-  const config = hookConfig();
+export function hooksInstalled(root) {
+  return isInstalled(path.join(root, '.claude', 'settings.local.json'), EVENTS, CLAUDE_MATCH.ours);
+}
+
+export function codexHooksInstalled(root) {
+  return isInstalled(path.join(root, '.codex', 'hooks.json'), CODEX_EVENTS, CODEX_MATCH.ours);
+}
+
+function applyHooks({ root, file, config, events, match, label, harnessFlag, action }) {
+  const rel = path.relative(root, file);
+  const flagSuffix = harnessFlag ? ` --harness ${harnessFlag}` : '';
   if (action === 'print') {
-    return { message: `Add this to .claude/settings.local.json (or run \`qb hooks install\`):\n${JSON.stringify(config, null, 2)}`, config };
+    return { message: `Add this to ${rel} (or run \`qb hooks install${flagSuffix}\`):\n${JSON.stringify(config, null, 2)}`, config };
   }
   if (action !== 'install' && action !== 'uninstall') {
     throw new Error(`Unknown hook action: ${action}`);
   }
-  const rel = path.relative(root, file);
   let settings = {};
   try {
     const raw = fs.readFileSync(file, 'utf8');
@@ -78,7 +109,7 @@ export function installHooks(root, action = 'print') {
         return { message: `No ${rel} found; nothing to remove.`, file };
       }
     } else {
-      throw new Error(`Could not read ${rel}: ${err.message}. Fix the file before running \`qb hooks ${action}\`.`);
+      throw new Error(`Could not read ${rel}: ${err.message}. Fix the file before running \`qb hooks ${action}${flagSuffix}\`.`);
     }
   }
   if (settings.hooks !== undefined) {
@@ -103,14 +134,14 @@ export function installHooks(root, action = 'print') {
   const existingHooks = settings.hooks || Object.create(null);
   const nextHooks = Object.create(null);
   // Every event, not only the ones listed now: an event QueueBox stopped using must not keep calling it.
-  for (const event of new Set([...Object.keys(existingHooks), ...Object.keys(EVENTS)])) {
+  for (const event of new Set([...Object.keys(existingHooks), ...Object.keys(events)])) {
     const existing = Object.hasOwn(existingHooks, event) ? existingHooks[event] : [];
     const kept = [];
     for (const entry of existing) {
-      if (!ours(entry)) {
+      if (!match.ours(entry)) {
         kept.push(entry);
       } else {
-        const remaining = entry.hooks.filter((h) => !isOurHook(h));
+        const remaining = entry.hooks.filter((h) => !match.isOurHook(h));
         if (remaining.length) kept.push({ ...entry, hooks: remaining });
       }
     }
@@ -135,8 +166,34 @@ export function installHooks(root, action = 'print') {
   return {
     message:
       action === 'install'
-        ? `Installed the QueueBox hooks in ${path.relative(root, file)}. New Claude Code sessions here join the board; \`QUEUEBOX=off\` turns them off for one session, \`qb hooks uninstall\` for good.`
-        : `Removed the QueueBox hooks from ${path.relative(root, file)}.`,
+        ? `Installed the QueueBox hooks in ${rel}. New ${label} sessions here join the board; \`QUEUEBOX=off\` turns them off for one session, \`qb hooks uninstall${flagSuffix}\` for good.`
+        : `Removed the QueueBox hooks from ${rel}.`,
     file,
   };
+}
+
+export function installHooks(root, action = 'print') {
+  return applyHooks({
+    root,
+    file: path.join(root, '.claude', 'settings.local.json'),
+    config: hookConfig(),
+    events: EVENTS,
+    match: CLAUDE_MATCH,
+    label: 'Claude Code',
+    harnessFlag: '',
+    action,
+  });
+}
+
+export function installCodexHooks(root, action = 'print') {
+  return applyHooks({
+    root,
+    file: path.join(root, '.codex', 'hooks.json'),
+    config: codexHookConfig(),
+    events: CODEX_EVENTS,
+    match: CODEX_MATCH,
+    label: 'Codex',
+    harnessFlag: 'codex',
+    action,
+  });
 }
